@@ -663,9 +663,11 @@ class D200XPlugin:
 
         # A device that has just been powered up is showing its boot logo, and
         # one that was merely replugged is showing whatever it had before. Either
-        # way we no longer know what is on the wide cell, so the next bundle has
-        # to paint it.
+        # way we no longer know what is on the wide cell -- or on any cell: the
+        # last bundle sent is no longer what the device shows, so an identical
+        # one must not be deduplicated away. The next bundle paints everything.
         self._wide_painted = None
+        self._sent_signature = None
 
         # OpenDeck bakes titles into the images it renders, so the firmware must
         # not draw labels of its own on top.
@@ -689,7 +691,6 @@ class D200XPlugin:
             # Re-arm the cached bundle rather than asking OpenDeck to re-render:
             # a rerender request on every firmware reset turns into a loop.
             logger.info("Restoring %d cached icons", len(self._icons))
-            self._sent_signature = None
             self._schedule_flush()
         else:
             self._images_seen = False

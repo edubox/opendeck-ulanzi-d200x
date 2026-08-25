@@ -171,12 +171,16 @@ packets. So the plugin:
 A page full of live keys (a clock, a system monitor) means a bundle every few
 seconds, and anything the firmware repaints in that moment flickers. So when the
 firmware is the one drawing the wide screen — clock or system monitor — that
-cell gets no manifest entry at all, and the mode is only restated when it
-actually changes. Re-sending it on a timer makes the firmware repaint the clock,
-which reads as a blink.
+cell gets no manifest entry at all, and the mode command goes out only when the
+mode changes or a bundle has just painted the cell (which knocks the firmware
+back to its default screen). Re-sending the clock mode on a timer makes the
+firmware repaint the clock, which reads as a blink. The system monitor is the
+exception: its gauges only show what the last command carried, so it is fed
+fresh percentages every two seconds, and the firmware redraws the numbers
+without blinking.
 
 The device keeps time by itself, so seeding the clock once when it connects is
-enough. Only the system monitor needs feeding, every two seconds.
+enough.
 
 The firmware also expects to hear from the host regularly: left in silence for
 a few minutes it decides OpenDeck has gone away and drops back to its own

@@ -177,13 +177,16 @@ paquetes de 1024 bytes. Por eso el plugin:
 Una página llena de teclas vivas (un reloj, un monitor del sistema) supone un
 paquete cada pocos segundos, y todo lo que el firmware repinte en ese momento
 parpadea. Por eso, cuando es el firmware quien dibuja la pantalla ancha (reloj o
-monitor del sistema), esa celda no lleva entrada en el manifiesto, y el modo
-solo se reenvía cuando cambia de verdad. Reenviarlo con un temporizador hace que
-el firmware repinte el reloj, y eso se ve como un parpadeo.
+monitor del sistema), esa celda no lleva entrada en el manifiesto, y el comando
+de modo solo sale cuando el modo cambia o un paquete acaba de pintar la celda
+(lo que devuelve al firmware a su pantalla por defecto). Reenviar el modo reloj
+con un temporizador hace que el firmware repinte el reloj, y eso se ve como un
+parpadeo. El monitor del sistema es la excepción: sus medidores solo muestran
+lo que llevara el último comando, así que se le mandan porcentajes nuevos cada
+dos segundos, y el firmware redibuja las cifras sin parpadear.
 
 El dispositivo lleva la hora por su cuenta, así que basta con ponérsela una vez
-al conectar. Lo único que hay que alimentar es el monitor del sistema, cada dos
-segundos.
+al conectar.
 
 El firmware también espera oír al anfitrión con regularidad: si se le deja en
 silencio unos minutos, da por hecho que OpenDeck se ha ido y vuelve a sus

@@ -198,9 +198,11 @@ clean system — no prior D200 tooling installed.
    cached bundle, and only report a disconnect after 30 s of absence.
 5. **Anything repainted while the firmware owns the wide screen flickers.** With
    live keys a bundle goes out every few seconds, so in clock/stats mode key 13
-   gets no manifest entry (`build_bundle(..., omit=)`) and the mode command is
-   sent only when the mode changes; the 2 s heartbeat feeds the gauges in stats
-   mode and restates the brightness otherwise. **But the cell still has to be
+   gets no manifest entry (`build_bundle(..., omit=)`) and the mode command
+   goes out only when the mode changes or a bundle has painted the cell —
+   except in stats mode, where the 2 s heartbeat carries it with fresh gauges
+   (the firmware redraws the numbers, not the screen); in every other mode the
+   heartbeat is the brightness. **But the cell still has to be
    blanked once** (`_wide_painted`): the
    firmware draws over that cell without clearing it, so a cell nobody paints
    keeps showing whatever is behind — the boot logo after a power cut, or the
