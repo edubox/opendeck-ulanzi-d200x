@@ -33,7 +33,7 @@ inspector offers:
 |---|---|
 | **Clock** (default) | the clock built into the device |
 | **System monitor** | the firmware's CPU / RAM / GPU gauges |
-| **Icon of the action on it** | the icon of whatever action sits on slot 13, letterboxed so it is not stretched; black while the slot is empty |
+| **Action icon** | the icon of whatever action sits on slot 13, letterboxed so it is not stretched; black while the slot is empty |
 | **Off** | black |
 
 The setting is global rather than per-key, and it is the only thing that
@@ -43,7 +43,7 @@ action is sitting on slot 13, and whatever else is there.
 What a press *does* is a separate matter, decided by OpenDeck as for any other
 key: the screen fires `Keypad 13`, and the action you have placed on that slot
 runs. So the system monitor with a shell command behind it is a perfectly
-normal set-up — pick **Icon of the action on it** only when you would rather
+normal set-up — pick **Action icon** only when you would rather
 see that action's icon than the clock or the gauges.
 
 The device does not measure the host: the firmware draws whatever percentages

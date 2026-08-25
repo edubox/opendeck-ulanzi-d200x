@@ -11,11 +11,11 @@
   pantalla, y punto; una pulsación va siempre a la acción que OpenDeck tenga en
   la tecla 13. Así que el monitor del sistema y un comando de shell pueden
   compartir la tecla. Para ver el icono de la acción, elige el nuevo modo
-  **Icono de la acción que tenga encima**, que es lo que antes pasaba solo, y es
+  **Icono de la acción**, que es lo que antes pasaba solo, y es
   el único cambio de comportamiento: sea cual sea el otro modo seleccionado,
   una acción que ya estuviera en la tecla ancha sigue funcionando, pero su icono
   deja paso a lo que muestre ese modo (el reloj, por defecto) hasta que se elija
-  **Icono de la acción que tenga encima**.
+  **Icono de la acción**.
 
 ### Arreglado
 

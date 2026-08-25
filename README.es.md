@@ -34,7 +34,7 @@ y su inspector de propiedades te ofrece:
 |---|---|
 | **Reloj** (por defecto) | el reloj integrado en el dispositivo |
 | **Monitor del sistema** | los medidores de CPU / RAM / GPU del firmware |
-| **Icono de la acción que tenga encima** | el icono de la acción que esté en el hueco 13, con bandas negras para que no salga estirado; negro mientras el hueco esté vacío |
+| **Icono de la acción** | el icono de la acción que esté en el hueco 13, con bandas negras para que no salga estirado; negro mientras el hueco esté vacío |
 | **Apagada** | negro |
 
 El ajuste es global, no por tecla, y es lo único que decide qué se ve en la
@@ -44,9 +44,9 @@ lo que haya ahí.
 Lo que hace una *pulsación* es otra cosa, y la decide OpenDeck como en
 cualquier otra tecla: la pantalla dispara `Keypad 13` y se ejecuta la acción
 que hayas puesto en ese hueco. Así que el monitor del sistema con un comando
-de shell detrás es un montaje de lo más normal; elige **Icono de la acción que
-tenga encima** solo cuando prefieras ver el icono de esa acción antes que el
-reloj o los medidores.
+de shell detrás es un montaje de lo más normal; elige **Icono de la acción**
+solo cuando prefieras ver el icono de esa acción antes que el reloj o los
+medidores.
 
 El dispositivo no mide nada del equipo: el firmware dibuja los porcentajes que
 llevara la última actualización de estado. El plugin lee `/proc/stat` y

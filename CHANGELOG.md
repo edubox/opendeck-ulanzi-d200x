@@ -10,11 +10,11 @@
   monitor.** The wide screen setting now decides what that screen *shows*, full
   stop; a press always goes to whichever action OpenDeck has on key 13. So the
   system monitor and a shell command can share the key. To see the action's own
-  icon instead, pick the new **Icon of the action on it** mode — which is what
-  used to happen on its own, and is the one behaviour change: whichever other
-  mode is selected, an action already sitting on the wide key keeps working
-  but its icon gives way to that display (the clock, by default) until **Icon
-  of the action on it** is chosen.
+  icon instead, pick the new **Action icon** mode — which is what used to
+  happen on its own, and is the one behaviour change: whichever other mode is
+  selected, an action already sitting on the wide key keeps working but its
+  icon gives way to that display (the clock, by default) until **Action icon**
+  is chosen.
 
 ### Fixed
 

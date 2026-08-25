@@ -11,7 +11,7 @@
 		{
 			"UUID": "com.ulanzi.d200x.widescreen",
 			"Name": "Wide screen",
-			"Tooltip": "Choose what the double-width screen shows: clock, system monitor, the icon of the action on it, or nothing. A press always goes to that action.",
+			"Tooltip": "Choose what the double-width screen shows: clock, system monitor, the action's icon, or nothing. A press always goes to that action.",
 			"Icon": "assets/widescreen",
 			"States": [{ "Image": "assets/widescreen", "ShowTitle": false }],
 			"Controllers": ["Keypad"],
