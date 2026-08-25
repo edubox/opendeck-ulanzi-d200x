@@ -12,9 +12,10 @@
   la tecla 13. Así que el monitor del sistema y un comando de shell pueden
   compartir la tecla. Para ver el icono de la acción, elige el nuevo modo
   **Icono de la acción que tenga encima**, que es lo que antes pasaba solo, y es
-  el único cambio de comportamiento: con el **Reloj** por defecto seleccionado,
+  el único cambio de comportamiento: sea cual sea el otro modo seleccionado,
   una acción que ya estuviera en la tecla ancha sigue funcionando, pero su icono
-  deja paso al reloj hasta que se elija ese modo.
+  deja paso a lo que muestre ese modo (el reloj, por defecto) hasta que se elija
+  **Icono de la acción que tenga encima**.
 
 ### Arreglado
 
@@ -31,8 +32,7 @@
   arrancar, solo cuando cambia, así que el valor inicial se lee del
   `settings.json` del propio OpenDeck (o, si falla, el valor por defecto de
   OpenDeck, 50); un efecto secundario es que el dispositivo adopta ahora el
-  brillo de OpenDeck un par de segundos después de conectarse, como siempre han
-  hecho los decks de Elgato.
+  brillo de OpenDeck al conectarse, como siempre han hecho los decks de Elgato.
 - **Teclas en negro tras arrancar OpenDeck.** OpenDeck renderiza las imágenes
   de las teclas en su ventana y le anuncia los dispositivos nuevos con eventos
   de ventana; un dispositivo que se registra mientras esa ventana todavía está
@@ -57,6 +57,7 @@
   desactivado. Sin él, OpenDeck se niega a servir los archivos de un plugin
   enlazado, lo que se ve como un aviso sobre la acción y un inspector de
   propiedades vacío.
+- `install.sh` respeta `XDG_CONFIG_HOME` al buscar un OpenDeck nativo.
 
 ## 1.1.3 — 2026-08-05
 

@@ -106,8 +106,8 @@ WIDE_MODES = {
 }
 WIDE_DEFAULT = "clock"
 
-# OpenDeck's own default (store/mod.rs), used when its settings file cannot be
-# read -- see opendeck_brightness().
+# OpenDeck's own default (store/mod.rs): what the heartbeat restates until
+# OpenDeck's configured value has been read -- see opendeck_brightness().
 DEFAULT_BRIGHTNESS = 50
 
 # --------------------------------------------------------------------------- #
@@ -286,14 +286,15 @@ def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> b
 # OpenDeck settings
 # --------------------------------------------------------------------------- #
 
-def opendeck_brightness() -> int:
-    """OpenDeck's configured brightness, read from its settings file.
+def opendeck_brightness() -> Optional[int]:
+    """OpenDeck's configured brightness from its settings file; None if unknown.
 
     OpenDeck only sends setBrightness when the value changes or the device
-    sleeps and wakes -- never at registration -- and the inbound event that
-    would let a plugin report one is reserved for its own starter pack. So a
-    freshly started plugin has no other way to learn the value it is expected
-    to restate.
+    sleeps and wakes -- the configured value never arrives at registration,
+    the one thing that may is a 0 when sleep-on-lock is active -- and the
+    inbound event that would let a plugin report one is reserved for its own
+    starter pack. So a freshly connected plugin has no other way to learn the
+    value it is expected to restate.
 
     The file is <config>/opendeck/settings.json: two directories above the
     plugin when it was installed by copying. But OpenDeck starts a plugin with
@@ -301,7 +302,9 @@ def opendeck_brightness() -> int:
     resolved, so a --link install runs from the git checkout and cannot find
     OpenDeck's directory from its own path. Hence the candidates, each
     accepted only if its plugins/ entry for this plugin resolves to the code
-    actually running -- a native and a Flatpak config may both exist.
+    actually running -- a native and a Flatpak config may both exist. OpenDeck
+    saves the file by renaming, so it is briefly absent during a save; the
+    backup that leaves behind still holds the previous value.
     """
     plugin_dir = os.path.abspath(os.path.dirname(__file__))
     home = os.path.expanduser("~")
@@ -314,15 +317,16 @@ def opendeck_brightness() -> int:
         entry = os.path.join(config_dir, "plugins", os.path.basename(plugin_dir))
         if os.path.realpath(entry) != os.path.realpath(plugin_dir):
             continue
-        path = os.path.join(config_dir, "settings.json")
-        try:
-            with open(path) as handle:
-                return max(0, min(100, int(json.load(handle)["brightness"])))
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            logger.warning("Could not read OpenDeck's brightness from %s (%s)", path, exc)
-    logger.warning("No OpenDeck settings.json found for %s; assuming brightness %d",
-                   plugin_dir, DEFAULT_BRIGHTNESS)
-    return DEFAULT_BRIGHTNESS
+        for name in ("settings.json", "settings.json.bak"):
+            path = os.path.join(config_dir, name)
+            try:
+                with open(path) as handle:
+                    return max(0, min(100, int(json.load(handle)["brightness"])))
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                logger.debug("No brightness in %s (%s)", path, exc)
+    logger.warning("Could not read OpenDeck's brightness for %s; keeping the last known value",
+                   plugin_dir)
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -433,6 +437,7 @@ class HidWorker(threading.Thread):
         self._on_disconnect = on_disconnect
         self._on_input = on_input
         self._commands: "queue.Queue[Tuple[str, tuple]]" = queue.Queue()
+        self._retry: Optional[Tuple[str, tuple]] = None  # a write that failed; goes out first
         self._stop = threading.Event()
         self._dev = None
         self._announced = False
@@ -499,18 +504,24 @@ class HidWorker(threading.Thread):
 
     def _run_commands(self) -> None:
         while True:
-            try:
-                kind, args = self._commands.get_nowait()
-            except queue.Empty:
-                return
+            if self._retry is not None:
+                kind, args = self._retry
+                self._retry = None
+            else:
+                try:
+                    kind, args = self._commands.get_nowait()
+                except queue.Empty:
+                    return
             try:
                 if kind == "bundle":
                     send_bundle(self._dev, args[0])
                 elif kind == "command":
                     send_command(self._dev, args[0], args[1])
             except Exception as exc:
-                # Re-queue so the write survives the reconnect.
-                self._commands.put((kind, args))
+                # Keep the failed write at the head of the line so it survives
+                # the reconnect in its place: what was queued behind it -- the
+                # mode restated behind a bundle -- was meant to land after it.
+                self._retry = (kind, args)
                 self._drop(f"write: {exc}")
                 return
 
@@ -561,14 +572,14 @@ class D200XPlugin:
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional[asyncio.Task] = None
         self._nudge_task: Optional[asyncio.Task] = None
+        self._images_seen = False          # has OpenDeck sent any setImage since registering?
         self._last_bundle = 0.0
         self._registered = False
         self._window_mode = WINDOW_MODE_CLOCK
-        self._window_mode_sent: Optional[int] = None
         self._wide_setting = WIDE_DEFAULT
         self._settings_seen = False
-        self._wide_blanked = False         # is our black background in the wide cell?
-        self._brightness = opendeck_brightness()
+        self._wide_painted: Optional[bytes] = None  # what the last bundle put on the wide cell; None = unknown
+        self._brightness = DEFAULT_BRIGHTNESS  # until OpenDeck's own value is read, at connect
         self._stats = SystemStats()
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
 
@@ -639,15 +650,22 @@ class D200XPlugin:
     async def _on_device_connected(self) -> None:
         await self._send_register_device()
         self._registered = True
+        # Read now rather than remembered: OpenDeck only sends setBrightness to
+        # registered devices, so a slider moved while this one was unplugged
+        # never reached us. Its settings file did see it. A failed read keeps
+        # the last known value rather than pushing a default onto the device.
+        brightness = opendeck_brightness()
+        if brightness is not None:
+            self._brightness = brightness
         logger.info("Registered device %s with OpenDeck; heartbeat every %.0fs "
                     "(brightness %d outside stats mode)",
                     DEVICE_ID, HEARTBEAT_INTERVAL, self._brightness)
 
         # A device that has just been powered up is showing its boot logo, and
         # one that was merely replugged is showing whatever it had before. Either
-        # way we no longer know what is in the wide cell, so the next bundle has
-        # to repaint it.
-        self._wide_blanked = False
+        # way we no longer know what is on the wide cell, so the next bundle has
+        # to paint it.
+        self._wide_painted = None
 
         # OpenDeck bakes titles into the images it renders, so the firmware must
         # not draw labels of its own on top.
@@ -659,6 +677,12 @@ class D200XPlugin:
             "Size": 10,
             "Weight": 80,
         }).encode("utf-8"))
+        if brightness is not None:
+            # OpenDeck sets its brightness on every Elgato deck it connects but
+            # never tells a plugin device, so do it here: every mode then
+            # starts from OpenDeck's value, not only the ones whose heartbeat
+            # restates it.
+            self._push_brightness()
         self._push_window_mode("device connected")
 
         if self._icons:
@@ -668,6 +692,7 @@ class D200XPlugin:
             self._sent_signature = None
             self._schedule_flush()
         else:
+            self._images_seen = False
             await self._send({"event": "rerenderImages", "payload": DEVICE_ID})
             if self._nudge_task is not None:
                 self._nudge_task.cancel()
@@ -688,23 +713,30 @@ class D200XPlugin:
         registers while the webview is still coming up -- every login, with
         autolaunch -- can miss either, and nothing ever prompts a second
         attempt: the keys stay black. Three bounded nudges, the middle one a
-        re-registration, which makes OpenDeck announce the device again.
-        Unlike a rerender on every firmware reset this cannot loop: it stops
-        the moment an image arrives.
+        re-registration, which makes OpenDeck announce the device again --
+        needed because rerenderImages only redraws whichever device the
+        OpenDeck window has selected, and the announcement is what makes it
+        select a device it never saw. The re-registration does replay every
+        action's willDisappear/willAppear, as a replug would, and on a
+        multi-device set-up may leave the window on another device; that is
+        the price of ten seconds of black keys, paid only then. Unlike a
+        rerender on every firmware reset this cannot loop: it stops the moment
+        OpenDeck sends any image -- an empty key's null included, since a
+        profile with nothing on it is not a webview that missed us.
         """
-        for step in ("rerender", "reregister", "rerender"):
+        for step in ("rerender", "reregister", "rerender", None):
             await asyncio.sleep(IMAGE_NUDGE_INTERVAL)
-            if self._icons or not self._registered:
+            if self._images_seen or not self._registered:
                 return
-            logger.warning("No images from OpenDeck yet; %s", step)
-            if step == "reregister":
+            if step is None:
+                logger.warning("Still no images from OpenDeck; waiting for it to send some")
+            elif step == "reregister":
+                logger.warning("No images from OpenDeck yet; re-registering the device")
                 await self._send({"event": "deregisterDevice", "payload": DEVICE_ID})
                 await self._send_register_device()
             else:
+                logger.warning("No images from OpenDeck yet; asking again")
                 await self._send({"event": "rerenderImages", "payload": DEVICE_ID})
-        await asyncio.sleep(IMAGE_NUDGE_INTERVAL)
-        if not self._icons and self._registered:
-            logger.warning("Still no images from OpenDeck; waiting for it to send some")
 
     # -- inbound events ----------------------------------------------------- #
 
@@ -713,9 +745,7 @@ class D200XPlugin:
         if event == "setImage":
             self._on_set_image(message)
         elif event == "setBrightness":
-            # Remembered for the heartbeat, which restates it.
-            self._brightness = max(0, min(100, int(message.get("brightness", DEFAULT_BRIGHTNESS))))
-            self._hid.submit("command", CMD_SET_BRIGHTNESS, str(self._brightness).encode("ascii"))
+            self._push_brightness(message.get("brightness", DEFAULT_BRIGHTNESS))
             logger.debug("Brightness -> %d", self._brightness)
         elif event == "didReceiveGlobalSettings":
             self._on_global_settings((message.get("payload") or {}).get("settings") or {})
@@ -738,6 +768,7 @@ class D200XPlugin:
     def _on_set_image(self, message: dict) -> None:
         if message.get("device") not in (None, DEVICE_ID):
             return
+        self._images_seen = True
 
         controller = message.get("controller")
         position = message.get("position")
@@ -818,32 +849,20 @@ class D200XPlugin:
             await asyncio.sleep(wait)
 
         icons = {index: self._icons.get(index, self._blank) for index in SCREEN_KEYS}
-        if self._wide_setting == "off":
-            # Black whatever action sits on the key: its press still reaches
-            # OpenDeck, only its icon is withheld. "icon" keeps the default.
-            icons[WIDE_KEY] = self._blank
+        icons[WIDE_KEY] = self._wide_icon()
 
-        mode = self._wide_mode()
-        if mode != self._window_mode:
-            self._window_mode = mode
-            self._push_window_mode()
-
-        # In clock and stats mode the firmware draws the wide screen itself, so
-        # keep that cell out of the bundle entirely: naming it would repaint it
-        # on every push, which reads as a flicker. "Icon" and "off" are image
-        # mode, where the cell is ours to paint, so it stays in.
-        omit = frozenset() if mode == WINDOW_MODE_IMAGE else frozenset({WIDE_KEY})
-
-        # The firmware draws the clock and the gauges *over* the wide cell rather
-        # than clearing it first, and a cell left out of the bundle is painted by
-        # nobody else, so whatever was there shows through from behind: the boot
-        # logo after the device has been off the mains, or the icon of an action
-        # that used to sit on the key. Lay down a black background the first time
-        # we take the cell over, then go back to omitting it -- one repaint at
-        # connect costs nothing, one on every push is the flicker we just fixed.
-        if omit and not self._wide_blanked:
-            omit = frozenset()
-            icons[WIDE_KEY] = self._blank
+        # The wide cell is named in a bundle only when what is on it has to
+        # change. Every cell named in a bundle is repainted when the bundle
+        # lands, and this one also drops the firmware back to its default
+        # small-window screen; a cell left out is left alone, picture and mode
+        # both. In clock and stats mode the firmware draws over the cell
+        # without clearing it, so it is blanked once -- the boot logo after a
+        # power cut, or an old action's icon, would otherwise show through --
+        # and then omitted while live keys elsewhere push bundle after bundle.
+        # In image mode it is painted when its icon changes and omitted while
+        # it does not, so those same bundles never make it blink. At connect
+        # nothing is known about the cell, so the first bundle always paints it.
+        omit = frozenset({WIDE_KEY}) if self._wide_painted == icons[WIDE_KEY] else frozenset()
 
         signature = hashlib.sha1(
             b"".join(hashlib.sha1(icons[i]).digest() for i in SCREEN_KEYS if i not in omit)
@@ -859,16 +878,14 @@ class D200XPlugin:
         logger.info("Pushed icon bundle (%d icons, %.1f KiB%s)", len(self._icons), len(bundle) / 1024,
                     "" if WIDE_KEY in omit else ", wide cell repainted")
         if WIDE_KEY not in omit:
-            # This bundle paints the wide cell, so its background stops being a
-            # guess: black if that is what went out, an icon otherwise -- and an
-            # icon has to be cleared again once the firmware takes the cell back.
-            self._wide_blanked = icons[WIDE_KEY] == self._blank
-            # Painting the cell also drops the firmware back to its default
+            self._wide_painted = icons[WIDE_KEY]
+            # Painting the cell drops the firmware back to its default
             # small-window screen -- the gauges, frozen at whatever the last
             # command carried -- drawn over what was just painted: in image
-            # mode they sit on top of the icon. _apply_wide_mode will not
+            # mode they would sit on top of the icon. _apply_wide_mode will not
             # restate a mode it believes is already set, so restate it here,
-            # behind the bundle; the queue is FIFO.
+            # behind the bundle; the worker keeps that order even across a
+            # reset.
             self._push_window_mode("wide cell repainted")
 
     # -- small window ------------------------------------------------------- #
@@ -876,11 +893,23 @@ class D200XPlugin:
     def _wide_mode(self) -> int:
         return WIDE_MODES[self._wide_setting]
 
+    def _wide_icon(self) -> bytes:
+        """What a bundle paints on the wide cell, whenever it paints it.
+
+        Only "icon" shows the action's own image; its press reaches OpenDeck
+        in every mode, only the picture is withheld. "Off" is black by
+        definition, and in clock and stats mode the cell is normally omitted
+        -- but the one bundle that does name it, to blank it, wants black too.
+        """
+        if self._wide_setting == "icon":
+            return self._icons.get(WIDE_KEY, self._blank)
+        return self._blank
+
     def _apply_wide_mode(self) -> None:
         mode = self._wide_mode()
         if mode != self._window_mode:
             self._window_mode = mode
-            self._push_window_mode()
+            self._push_window_mode("setting changed")
         self._schedule_flush()
 
     def _push_window_mode(self, note: str = "") -> None:
@@ -890,11 +919,15 @@ class D200XPlugin:
         # Worth a line whenever the mode itself is at stake: a mode command that
         # never lands leaves the wide screen on a display nobody asked for, and
         # without this the log says nothing about it. The gauge refresh restates
-        # the same mode twice a second-ish and stays quiet.
-        if note or self._window_mode != self._window_mode_sent:
-            logger.info("Small window mode %d%s", self._window_mode,
-                        f" ({note})" if note else "")
-        self._window_mode_sent = self._window_mode
+        # the same mode every HEARTBEAT_INTERVAL and stays quiet.
+        if note:
+            logger.info("Small window mode %d (%s)", self._window_mode, note)
+
+    def _push_brightness(self, value: Optional[int] = None) -> None:
+        """Send the brightness, first adopting ``value`` when one is given."""
+        if value is not None:
+            self._brightness = max(0, min(100, int(value)))
+        self._hid.submit("command", CMD_SET_BRIGHTNESS, str(self._brightness).encode("ascii"))
 
     async def _heartbeat_loop(self) -> None:
         """Keep the firmware convinced there is a host.
@@ -917,7 +950,7 @@ class D200XPlugin:
                 self._stats_cache = await asyncio.to_thread(self._stats.read)
                 self._push_window_mode()
             else:
-                self._hid.submit("command", CMD_SET_BRIGHTNESS, str(self._brightness).encode("ascii"))
+                self._push_brightness()
 
 
 # --------------------------------------------------------------------------- #

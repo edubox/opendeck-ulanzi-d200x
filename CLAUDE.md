@@ -201,10 +201,13 @@ clean system — no prior D200 tooling installed.
    gets no manifest entry (`build_bundle(..., omit=)`) and the mode command is
    sent only when the mode changes; the 2 s heartbeat feeds the gauges in stats
    mode and restates the brightness otherwise. **But the cell still has to be
-   blanked once** (`_wide_blanked`): the
+   blanked once** (`_wide_painted`): the
    firmware draws over that cell without clearing it, so a cell nobody paints
    keeps showing whatever is behind — the boot logo after a power cut, or the
    icon of an action that used to be there. Once at connect, never on a push.
+   Image mode follows the same rule: the cell is named only when the icon on
+   it changes (`_wide_painted` remembers what went out), so live keys
+   elsewhere never make it blink.
    **And a bundle that names the cell drops the firmware out of clock/stats
    mode**, back to its default gauges frozen at whatever the last
    `SET_SMALL_WINDOW` carried — so the mode has to be restated behind any bundle
@@ -229,10 +232,14 @@ clean system — no prior D200 tooling installed.
    Any command resets the watchdog, but `SET_SMALL_WINDOW` is not silent (it
    repaints, see #5) and brightness is. Never remove the heartbeat.
 9. **OpenDeck tells a plugin the brightness only on change and on sleep/wake**,
-   never at `registerDevice`, and the `deviceBrightness` inbound event is
-   accepted only from its own starter pack. Hence the settings-file read.
-10. **`--link` needs OpenDeck's Developer mode** (the checkbox in Settings;
-    `"developer": true` in `~/.config/opendeck/settings.json`, off here).
+   never the configured value at `registerDevice` (the one thing it may send
+   then is a 0, when sleep-on-lock is active and the screen is locked), and
+   the `deviceBrightness` inbound event is accepted only from its own starter
+   pack. Hence the settings-file read, at every connect; OpenDeck saves that
+   file by renaming, so `settings.json.bak` is the fallback mid-save.
+10. **`--link` needs OpenDeck's Developer mode** (the checkbox in Settings,
+    i.e. `"developer": true` in `~/.config/opendeck/settings.json`; the user
+    turned it on 2026-08-24, so `--link` is the install here now).
     `plugins/webserver.rs` canonicalizes every request and answers 403 for
     anything outside the plugins dir, so a symlinked plugin gets a yellow
     warning badge on its action (the icon) and a blank property inspector,

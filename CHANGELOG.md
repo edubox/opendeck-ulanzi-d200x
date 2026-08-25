@@ -11,9 +11,10 @@
   stop; a press always goes to whichever action OpenDeck has on key 13. So the
   system monitor and a shell command can share the key. To see the action's own
   icon instead, pick the new **Icon of the action on it** mode — which is what
-  used to happen on its own, and is the one behaviour change: with the default
-  **Clock** selected, an action already sitting on the wide key keeps working
-  but its icon gives way to the clock until that mode is chosen.
+  used to happen on its own, and is the one behaviour change: whichever other
+  mode is selected, an action already sitting on the wide key keeps working
+  but its icon gives way to that display (the clock, by default) until **Icon
+  of the action on it** is chosen.
 
 ### Fixed
 
@@ -29,8 +30,8 @@
   OpenDeck never tells a plugin the brightness at start-up, only when it
   changes, so the starting value is read from OpenDeck's own `settings.json`
   (falling back to OpenDeck's default, 50); one side effect is that the device
-  now adopts OpenDeck's brightness a couple of seconds after connecting, as
-  Elgato decks always have.
+  now adopts OpenDeck's brightness when it connects, as Elgato decks always
+  have.
 - **Blank keys after OpenDeck started.** OpenDeck renders key images in its
   window and tells it about new devices with window events; a device that
   registers while that window is still loading — a plugin start-up race, so
@@ -52,6 +53,7 @@
 - `install.sh --link` now warns when OpenDeck's developer mode is off. Without
   it OpenDeck refuses to serve a symlinked plugin's files, which shows as a
   warning badge on the action and an empty property inspector.
+- `install.sh` honours `XDG_CONFIG_HOME` when looking for a native OpenDeck.
 
 ## 1.1.3 — 2026-08-05
 

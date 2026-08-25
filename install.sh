@@ -12,7 +12,7 @@ SRC="$HERE/$PLUGIN"
 RULE_SRC="$HERE/60-ulanzi-d200x.rules"
 
 FLATPAK_DIR="$HOME/.var/app/me.amankhanna.opendeck/config/opendeck/plugins"
-NATIVE_DIR="$HOME/.config/opendeck/plugins"
+NATIVE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opendeck/plugins"
 
 # Both directories can exist (e.g. the Flatpak was tried first), so prefer the
 # one belonging to the OpenDeck that is actually running.

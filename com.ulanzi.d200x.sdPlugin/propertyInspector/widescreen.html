@@ -85,8 +85,9 @@
 				document.documentElement.lang = STRINGS[language] ? language : "en";
 				document.getElementById("label").textContent = strings.label;
 				document.getElementById("hint").textContent = strings.hint;
-				for (const key of ["clock", "stats", "icon", "off"]) {
-					document.querySelector(`option[value="${key}"]`).textContent = strings[key];
+				// The <option> list is the one place the modes are listed; STRINGS only translates it.
+				for (const option of document.querySelectorAll("#mode option")) {
+					option.textContent = strings[option.value] || option.textContent;
 				}
 
 				const mode = document.getElementById("mode");
