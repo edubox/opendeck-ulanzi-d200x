@@ -26,23 +26,27 @@ pantalla fusionada ocupa el hueco 13 y el 14 se deja vacío a propósito.
 
 ### La pantalla doble (hueco 13)
 
-Lo que muestra esta pantalla es configurable. Pon encima la acción **Wide
-screen** del propio plugin y su inspector de propiedades te ofrece:
+Lo que muestra esta pantalla es configurable. Pon la acción **Wide screen** del
+propio plugin donde quieras —el hueco muerto 14 es un sitio natural para ella—
+y su inspector de propiedades te ofrece:
 
 | Modo | Qué muestra la pantalla |
 |---|---|
 | **Reloj** (por defecto) | el reloj integrado en el dispositivo |
 | **Monitor del sistema** | los medidores de CPU / RAM / GPU del firmware |
+| **Icono de la acción que tenga encima** | el icono de la acción que esté en el hueco 13, con bandas negras para que no salga estirado; negro mientras el hueco esté vacío |
 | **Apagada** | negro |
 
-El ajuste es global, no por tecla: se aplica a la pantalla ancha esté o no la
-acción encima, así que también decide qué se ve cuando el hueco 13 está
-**vacío**.
+El ajuste es global, no por tecla, y es lo único que decide qué se ve en la
+pantalla: se aplica esté o no la acción **Wide screen** en el hueco 13, y haya
+lo que haya ahí.
 
-Si pones ahí cualquier **otra** acción, la pantalla pasa a modo imagen y
-renderiza el icono de esa acción, con bandas negras para que no salga estirado.
-
-En todos los casos la pantalla se puede pulsar y dispara `Keypad 13`.
+Lo que hace una *pulsación* es otra cosa, y la decide OpenDeck como en
+cualquier otra tecla: la pantalla dispara `Keypad 13` y se ejecuta la acción
+que hayas puesto en ese hueco. Así que el monitor del sistema con un comando
+de shell detrás es un montaje de lo más normal; elige **Icono de la acción que
+tenga encima** solo cuando prefieras ver el icono de esa acción antes que el
+reloj o los medidores.
 
 El dispositivo no mide nada del equipo: el firmware dibuja los porcentajes que
 llevara la última actualización de estado. El plugin lee `/proc/stat` y
@@ -149,6 +153,12 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 
 Después reinicia OpenDeck.
 
+`--link` solo funciona con el **modo desarrollador** activado en los ajustes de
+OpenDeck: OpenDeck sirve los iconos y los inspectores de propiedades de los
+plugins desde su propio servidor web y, fuera del modo desarrollador, rechaza
+cualquier archivo que no resuelva dentro de su directorio de plugins; un plugin
+enlazado muestra un aviso sobre su acción y un inspector de propiedades vacío.
+
 ## Cómo funciona
 
 OpenDeck renderiza cada tecla a una data URL en JPEG y la envía con `setImage`.
@@ -174,6 +184,15 @@ el firmware repinte el reloj, y eso se ve como un parpadeo.
 El dispositivo lleva la hora por su cuenta, así que basta con ponérsela una vez
 al conectar. Lo único que hay que alimentar es el monitor del sistema, cada dos
 segundos.
+
+El firmware también espera oír al anfitrión con regularidad: si se le deja en
+silencio unos minutos, da por hecho que OpenDeck se ha ido y vuelve a sus
+propias pantallas ([#1](https://github.com/edubox/opendeck-ulanzi-d200x/issues/1)).
+Alimentar el monitor del sistema ya cubre eso; en los demás modos el plugin
+reafirma el brillo cada dos segundos, el único comando que no puede cambiar
+nada de lo que se ve. OpenDeck solo envía el brillo cuando cambia, nunca al
+arrancar, así que el plugin lee el valor inicial del `settings.json` de
+OpenDeck (y si no puede, usa el valor por defecto de OpenDeck, 50).
 
 Los informes de entrada se decodifican en el mismo hilo HID y se reenvían como
 `keyDown` / `keyUp` / `encoderChange` / `encoderDown` / `encoderUp`.
@@ -202,9 +221,18 @@ intento anterior.
 
 **El dispositivo aparece pero las pantallas siguen en negro.** Busca
 `Pushed icon bundle` en el log. Si esa línea no sale nunca, OpenDeck no está
-enviando imágenes; si sale pero las pantallas no cambian, hay algo más hablando
-con el dispositivo: asegúrate de que el daemon de `ulanzi_manager` no está
-funcionando.
+enviando imágenes; justo después de arrancar OpenDeck es una carrera conocida
+(el dispositivo se registró antes de que la ventana de OpenDeck estuviera
+lista), de la que el plugin se recupera solo en unos diez segundos (`No images
+from OpenDeck yet` en el log). Si sale pero las pantallas no cambian, hay algo
+más hablando con el dispositivo: asegúrate de que el daemon de
+`ulanzi_manager` no está funcionando.
+
+**El dispositivo vuelve a sus propias pantallas al cabo de un rato.** El
+firmware ha dado al anfitrión por desaparecido. Desde la 1.2.0 el plugin lo
+mantiene alimentado en todos los modos; si aun así ocurre, busca en el log
+`heartbeat every 2s` detrás de `Registered device` y asegúrate de que no hay
+nada más hablando con el dispositivo.
 
 **Solo un proceso puede controlar el dispositivo.** Si además tienes instalado
 otro plugin de dispositivo de la familia D200 (por ejemplo
@@ -232,7 +260,7 @@ Define `D200X_DEBUG=1` en el entorno para una salida más detallada.
 |---|---|---|
 | `SET_BUTTONS` | `0x0001` | paquete ZIP de iconos y manifiesto |
 | `SET_SMALL_WINDOW` | `0x0006` | modo de la pantalla ancha: `0` stats, `1` reloj, `2` imagen |
-| `SET_BRIGHTNESS` | `0x000a` | 0–100 |
+| `SET_BRIGHTNESS` | `0x000a` | 0–100; se reafirma cada 2 s como keep-alive fuera del monitor del sistema |
 | `SET_LABEL_STYLE` | `0x000b` | desactivado aquí: OpenDeck ya incrusta los títulos en la imagen |
 | `IN_BUTTON` | `0x0101` / `0x0102` | entrada de teclas y ruletas |
 

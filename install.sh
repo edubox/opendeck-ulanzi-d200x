@@ -99,6 +99,15 @@ rm -rf "$DEST"
 if [[ "${1:-}" == "--link" ]]; then
 	ln -s "$SRC" "$DEST"
 	echo "Linked $SRC -> $DEST"
+	# OpenDeck serves plugin icons and property inspectors from its own web
+	# server and, outside developer mode, refuses any path that resolves
+	# outside the plugins directory -- which is exactly what a symlink does.
+	if ! grep -q '"developer": *true' "$DEST_DIR/../settings.json" 2>/dev/null; then
+		echo
+		echo "WARNING: OpenDeck's developer mode is off (Settings > Developer mode)."
+		echo "         Without it OpenDeck refuses to serve a symlinked plugin's files:"
+		echo "         the action shows a warning badge and its property inspector is empty."
+	fi
 else
 	cp -r "$SRC" "$DEST"
 	find "$DEST" -name __pycache__ -prune -exec rm -rf {} +
