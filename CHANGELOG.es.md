@@ -2,6 +2,24 @@
 
 # Registro de cambios
 
+## 1.3.0 — 2026-08-28
+
+### Añadido
+
+- **La pantalla ancha se puede configurar por diseño.** Cada acción **Wide
+  screen** colocada tiene ahora un ajuste *Este diseño* que sustituye al modo
+  global mientras se muestra el perfil en el que está —el monitor del sistema
+  en el diseño principal, la imagen "sonando ahora" de un plugin en un diseño
+  de música— y sigue a los cambios de perfil. Los perfiles sin la acción
+  conservan el ajuste global.
+- **Un ajuste para las imágenes en la pantalla ancha.** *Con bandas* (el valor
+  por defecto, sin cambios) mantiene cuadrado un icono cuadrado, con bandas
+  negras a los lados; *Estirado* entrega la imagen al firmware tal cual, de
+  modo que un plugin que compone una imagen 2:1 y la comprime en el cuadrado
+  de 144×144 que envía OpenDeck la recupera a todo lo ancho. Con bandas ahora
+  también conserva la forma de las imágenes no cuadradas en lugar de
+  aplastarlas primero a un cuadrado.
+
 ## 1.2.0 — 2026-08-24
 
 ### Añadido

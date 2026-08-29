@@ -34,12 +34,27 @@ y su inspector de propiedades te ofrece:
 |---|---|
 | **Reloj** (por defecto) | el reloj integrado en el dispositivo |
 | **Monitor del sistema** | los medidores de CPU / RAM / GPU del firmware |
-| **Icono de la acción** | el icono de la acción que esté en el hueco 13, con bandas negras para que no salga estirado; negro mientras el hueco esté vacío |
+| **Icono de la acción** | el icono de la acción que esté en el hueco 13 (con bandas o estirado, según el *ajuste* de abajo); negro mientras el hueco esté vacío |
 | **Apagada** | negro |
 
-El ajuste es global, no por tecla, y es lo único que decide qué se ve en la
+El ajuste es global por defecto, y es lo único que decide qué se ve en la
 pantalla: se aplica esté o no la acción **Wide screen** en el hueco 13, y haya
-lo que haya ahí.
+lo que haya ahí. Además, cada acción **Wide screen** colocada puede
+sustituirlo **para su propio diseño** (*Este diseño* en el inspector de
+propiedades): deja el monitor del sistema en tu perfil principal y haz que otro
+perfil —por ejemplo uno de música con una tecla "sonando ahora" en el hueco
+13— ponga la pantalla en **Icono de la acción** cada vez que se seleccione. El
+cambio sigue al perfil, porque OpenDeck repite el aparecer/desaparecer de la
+acción en cada cambio; un perfil sin la acción vuelve al ajuste global.
+
+En el modo **Icono de la acción**, el *ajuste* decide cómo se coloca la imagen
+en la pantalla 2:1. **Con bandas** (por defecto) conserva su forma: un icono
+cuadrado queda centrado con bandas negras a los lados. **Estirado** entrega la
+imagen al firmware tal cual, que la dibuja en toda la pantalla: para plugins
+que componen una imagen 2:1 y la comprimen en el cuadrado, ya que OpenDeck
+renderiza cada tecla a 144×144 antes de que llegue a un plugin de dispositivo
+y nada más ancho puede pasar. El ajuste puede fijarse en global y por diseño,
+igual que el modo.
 
 Lo que hace una *pulsación* es otra cosa, y la decide OpenDeck como en
 cualquier otra tecla: la pantalla dispara `Keypad 13` y se ejecuta la acción

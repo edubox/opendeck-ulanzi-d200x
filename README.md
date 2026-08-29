@@ -33,12 +33,26 @@ inspector offers:
 |---|---|
 | **Clock** (default) | the clock built into the device |
 | **System monitor** | the firmware's CPU / RAM / GPU gauges |
-| **Action icon** | the icon of whatever action sits on slot 13, letterboxed so it is not stretched; black while the slot is empty |
+| **Action icon** | the icon of whatever action sits on slot 13 (letterboxed or stretched, see *fit* below); black while the slot is empty |
 | **Off** | black |
 
-The setting is global rather than per-key, and it is the only thing that
-decides what the screen shows: it applies whether or not the **Wide screen**
-action is sitting on slot 13, and whatever else is there.
+The setting is global by default, and it is the only thing that decides what
+the screen shows: it applies whether or not the **Wide screen** action is
+sitting on slot 13, and whatever else is there. Each placed **Wide screen**
+action can also override it **for its own layout** (*This layout* in the
+property inspector): keep the system monitor on your main profile and let
+another profile — a music layout with a now-playing key on slot 13, say —
+switch the screen to **Action icon** whenever it is selected. The override
+follows the profile, because OpenDeck replays the action's appear/disappear on
+every switch; a profile without the action falls back to the global setting.
+
+In **Action icon** mode the *fit* decides how the image lands on the 2:1
+screen. **Letterbox** (default) keeps its shape: a square icon sits centred
+with black bars either side. **Stretch** hands the image to the firmware as it
+is, which draws it across the whole screen — for plugins that compose a proper
+2:1 picture and squeeze it into the square, since OpenDeck renders every key
+at 144×144 before it reaches a device plugin and nothing wider can get
+through. The fit can be set globally and per layout like the mode.
 
 What a press *does* is a separate matter, decided by OpenDeck as for any other
 key: the screen fires `Keypad 13`, and the action you have placed on that slot

@@ -2,6 +2,22 @@
 
 # Changelog
 
+## 1.3.0 — 2026-08-28
+
+### Added
+
+- **The wide screen can be set per layout.** Every placed **Wide screen** action
+  now has a *This layout* setting that overrides the global mode while the
+  profile it sits on is shown — the system monitor on the main layout, a
+  plugin's now-playing picture on a music layout — and follows profile
+  switches. Profiles without the action keep the global setting.
+- **A fit for images on the wide screen.** *Letterbox* (the unchanged default)
+  keeps a square icon square, with black bars either side; *Stretch* passes the
+  image to the firmware untouched, so a plugin that composes a 2:1 picture and
+  squeezes it into the 144×144 square OpenDeck sends gets it back at full
+  width. Letterbox now also keeps the shape of non-square images instead of
+  squashing them to a square first.
+
 ## 1.2.0 — 2026-08-24
 
 ### Added

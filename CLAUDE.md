@@ -75,11 +75,24 @@ two characters (`"ul"`).
 
 ## The wide screen (key 13)
 
-One global setting, `{"wideMode": "clock" | "stats" | "icon" | "off"}`, stored
-by OpenDeck in `~/.config/opendeck/settings/com.ulanzi.d200x.sdPlugin.json` and
-edited from the **Wide screen** action's property inspector
-(`com.ulanzi.d200x.widescreen`). The setting alone decides what the screen
-*shows*, wherever that action sits (the user keeps it on the dead slot 14).
+One global setting, `{"wideMode": "clock" | "stats" | "icon" | "off",
+"wideFit": "letterbox" | "stretch"}`, stored by OpenDeck in
+`~/.config/opendeck/settings/com.ulanzi.d200x.sdPlugin.json` and edited from
+the **Wide screen** action's property inspector (`com.ulanzi.d200x.widescreen`).
+The setting alone decides what the screen *shows*, wherever that action sits
+(the user keeps it on the dead slot 14). Since 1.3.0 a placed instance's own
+settings (same two keys, delivered with `willAppear` / `didReceiveSettings`,
+withdrawn by `willDisappear`) override the global values while it is visible,
+the last instance to appear winning: OpenDeck replays those events on every
+profile switch, so the override follows the layout. `_wide_setting` and
+`_wide_fit` are properties resolving instance-then-global; `_wide_changed`
+re-fits the cached raw wide image (`_wide_raw`) and applies the mode only when
+the effective pair actually changed. The fit matters in `icon` mode only:
+`letterbox` fits the image into the 392×196 canvas keeping its shape,
+`stretch` squeezes it as it is — a plugin that composes a 2:1 picture and
+squeezes it into OpenDeck's 144×144 square (OpenDeck's frontend draws every key
+on a square canvas and sends a JPEG, so nothing wider ever arrives) gets it
+back at full width.
 What a press *does* is OpenDeck's business: key 13 fires `keyDown`/`keyUp` and
 whatever action is placed there runs, so `stats` plus a shell command on key 13
 is the intended combination. Until 1.2.0 another action on key 13 forced image

@@ -27,6 +27,16 @@
 				font-family: ui-sans-serif, system-ui, sans-serif;
 				font-size: 13px;
 			}
+			h4 {
+				margin: 14px 0 6px;
+				font-size: 11px;
+				text-transform: uppercase;
+				letter-spacing: 0.06em;
+				color: var(--muted);
+			}
+			h4:first-child {
+				margin-top: 0;
+			}
 			.row {
 				display: flex;
 				align-items: center;
@@ -54,6 +64,7 @@
 		<script>
 			const STRINGS = {
 				en: {
+					everywhere: "Everywhere",
 					label: "Wide screen",
 					clock: "Clock (built into the device)",
 					stats: "System monitor (CPU / RAM / GPU)",
@@ -63,8 +74,22 @@
 						"Applies to the double-width screen at the bottom right, wherever this action " +
 						"is placed. Any action dropped on that screen still runs when it is pressed; " +
 						"this only decides what the screen shows.",
+					layout: "This layout",
+					layoutMode: "On this layout",
+					same: "Same as everywhere",
+					layoutHint:
+						"Overrides the setting above while the profile this action sits on is shown: " +
+						"keep the system monitor on one layout and an action's icon on another.",
+					fit: "Action icon fit",
+					letterbox: "Letterbox (keep the icon's shape)",
+					stretch: "Stretch (icon drawn for the 2:1 screen)",
+					fitHint:
+						"In Action icon mode: Letterbox keeps a square icon square with black bars either side; " +
+						"Stretch draws the image across the whole screen, for plugins that compose a 2:1 picture " +
+						"and squeeze it into the square OpenDeck sends.",
 				},
 				es: {
+					everywhere: "En todas partes",
 					label: "Pantalla ancha",
 					clock: "Reloj (integrado en el dispositivo)",
 					stats: "Monitor del sistema (CPU / RAM / GPU)",
@@ -74,24 +99,53 @@
 						"Se aplica a la pantalla doble de abajo a la derecha, esté donde esté esta acción. " +
 						"Cualquier acción que pongas en esa pantalla sigue ejecutándose al pulsarla; " +
 						"aquí solo se decide qué se ve.",
+					layout: "Este diseño",
+					layoutMode: "En este diseño",
+					same: "Igual que en todas partes",
+					layoutHint:
+						"Sustituye al ajuste de arriba mientras se muestra el perfil en el que está esta acción: " +
+						"el monitor del sistema en un diseño y el icono de una acción en otro.",
+					fit: "Ajuste del icono",
+					letterbox: "Con bandas (conserva la forma del icono)",
+					stretch: "Estirado (icono pensado para la pantalla 2:1)",
+					fitHint:
+						"En el modo Icono de la acción: Con bandas mantiene cuadrado un icono cuadrado, con bandas negras a los lados; " +
+						"Estirado dibuja la imagen en toda la pantalla, para plugins que componen una imagen 2:1 " +
+						"y la comprimen en el cuadrado que envía OpenDeck.",
 				},
 			};
 
-			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo) {
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
 				const info = JSON.parse(inInfo);
 				const language = (info.application && info.application.language ? info.application.language : "en").slice(0, 2);
 				const strings = STRINGS[language] || STRINGS.en;
 
 				document.documentElement.lang = STRINGS[language] ? language : "en";
-				document.getElementById("label").textContent = strings.label;
-				document.getElementById("hint").textContent = strings.hint;
-				// The <option> list is the one place the modes are listed; STRINGS only translates it.
-				for (const option of document.querySelectorAll("#mode option")) {
-					option.textContent = strings[option.value] || option.textContent;
+				for (const el of document.querySelectorAll("[data-string]")) {
+					el.textContent = strings[el.dataset.string] || el.textContent;
+				}
+				// The <option> lists are the one place the modes are listed; STRINGS only translates them.
+				for (const option of document.querySelectorAll("option[data-string]")) {
+					option.textContent = strings[option.dataset.string] || option.textContent;
 				}
 
 				const mode = document.getElementById("mode");
+				const fit = document.getElementById("fit");
+				const layoutMode = document.getElementById("layoutMode");
+				const layoutFit = document.getElementById("layoutFit");
+				let globals = {};
 				let settings = {};
+				try {
+					const actionInfo = JSON.parse(inActionInfo || "{}");
+					settings = (actionInfo.payload && actionInfo.payload.settings) || {};
+				} catch (e) {
+					settings = {};
+				}
+				const showInstance = () => {
+					layoutMode.value = settings.wideMode || "";
+					layoutFit.value = settings.wideFit || "";
+				};
+				showInstance();
 
 				const websocket = new WebSocket("ws://localhost:" + inPort);
 				websocket.onopen = () => {
@@ -100,36 +154,74 @@
 				};
 				websocket.onmessage = (message) => {
 					const data = JSON.parse(message.data);
-					if (data.event != "didReceiveGlobalSettings") return;
-					settings = (data.payload && data.payload.settings) || {};
-					mode.value = settings.wideMode || "clock";
+					if (data.event == "didReceiveGlobalSettings") {
+						globals = (data.payload && data.payload.settings) || {};
+						mode.value = globals.wideMode || "clock";
+						fit.value = globals.wideFit || "letterbox";
+					} else if (data.event == "didReceiveSettings") {
+						settings = (data.payload && data.payload.settings) || {};
+						showInstance();
+					}
 				};
 
-				mode.onchange = () => {
-					// Global, not per-instance: the wide screen has one mode whether
-					// or not this action happens to be sitting on it.
-					settings = Object.assign({}, settings, { wideMode: mode.value });
-					websocket.send(
-						JSON.stringify({
-							event: "setGlobalSettings",
-							context: inPropertyInspectorUUID,
-							payload: settings,
-						}),
-					);
+				const saveGlobal = (patch) => {
+					// Global: the wide screen has one default mode whether or not this
+					// action happens to be sitting on it.
+					globals = Object.assign({}, globals, patch);
+					websocket.send(JSON.stringify({ event: "setGlobalSettings", context: inPropertyInspectorUUID, payload: globals }));
 				};
+				const saveInstance = (patch) => {
+					// Per instance: OpenDeck hands it to the plugin as didReceiveSettings and
+					// replays it with willAppear whenever this profile is shown.
+					settings = Object.assign({}, settings, patch);
+					websocket.send(JSON.stringify({ event: "setSettings", context: inPropertyInspectorUUID, payload: settings }));
+				};
+				mode.onchange = () => saveGlobal({ wideMode: mode.value });
+				fit.onchange = () => saveGlobal({ wideFit: fit.value });
+				layoutMode.onchange = () => saveInstance({ wideMode: layoutMode.value });
+				layoutFit.onchange = () => saveInstance({ wideFit: layoutFit.value });
 			}
 		</script>
 	</head>
 	<body>
+		<h4 data-string="everywhere">Everywhere</h4>
 		<div class="row">
-			<label id="label" for="mode">Wide screen</label>
+			<label data-string="label" for="mode">Wide screen</label>
 			<select id="mode">
-				<option value="clock">Clock (built into the device)</option>
-				<option value="stats">System monitor (CPU / RAM / GPU)</option>
-				<option value="icon">Action icon</option>
-				<option value="off">Off (black)</option>
+				<option value="clock" data-string="clock">Clock (built into the device)</option>
+				<option value="stats" data-string="stats">System monitor (CPU / RAM / GPU)</option>
+				<option value="icon" data-string="icon">Action icon</option>
+				<option value="off" data-string="off">Off (black)</option>
 			</select>
 		</div>
-		<p id="hint"></p>
+		<p data-string="hint"></p>
+		<div class="row">
+			<label data-string="fit" for="fit">Action icon fit</label>
+			<select id="fit">
+				<option value="letterbox" data-string="letterbox">Letterbox (keep the icon's shape)</option>
+				<option value="stretch" data-string="stretch">Stretch (icon drawn for the 2:1 screen)</option>
+			</select>
+		</div>
+		<p data-string="fitHint"></p>
+		<h4 data-string="layout">This layout</h4>
+		<div class="row">
+			<label data-string="layoutMode" for="layoutMode">On this layout</label>
+			<select id="layoutMode">
+				<option value="" data-string="same">Same as everywhere</option>
+				<option value="clock" data-string="clock">Clock (built into the device)</option>
+				<option value="stats" data-string="stats">System monitor (CPU / RAM / GPU)</option>
+				<option value="icon" data-string="icon">Action icon</option>
+				<option value="off" data-string="off">Off (black)</option>
+			</select>
+		</div>
+		<div class="row">
+			<label data-string="fit" for="layoutFit">Action icon fit</label>
+			<select id="layoutFit">
+				<option value="" data-string="same">Same as everywhere</option>
+				<option value="letterbox" data-string="letterbox">Letterbox (keep the icon's shape)</option>
+				<option value="stretch" data-string="stretch">Stretch (icon drawn for the 2:1 screen)</option>
+			</select>
+		</div>
+		<p data-string="layoutHint"></p>
 	</body>
 </html>

@@ -19,6 +19,10 @@ OpenDeck grid position -> D200X hardware index is the identity mapping:
 OpenDeck renders every key to a 144x144 JPEG data URL and pushes it with
 `setImage`; the plugin batches those into a single ZIP bundle (the only way the
 D200X accepts icons) and writes it over raw HID.
+
+The double-width screen shows the clock, the system monitor, the icon of the
+action on key 13, or nothing: a global setting that every placed "Wide screen"
+action may override for the layout it sits on.
 """
 
 from __future__ import annotations
@@ -105,6 +109,21 @@ WIDE_MODES = {
     "off": WINDOW_MODE_IMAGE,     # image mode fed a black icon
 }
 WIDE_DEFAULT = "clock"
+
+# A placed "Wide screen" action carries settings of its own; a mode (or fit)
+# set there overrides the global one for as long as that instance is on
+# screen, so each layout can have its own -- the gauges on one profile, a
+# plugin's image on another.
+WIDE_ACTION = "com.ulanzi.d200x.widescreen"
+
+# How an image lands on the 2:1 screen in "icon" mode. "letterbox" fits it,
+# keeping its shape (a square icon gets black bars either side); "stretch"
+# hands the square to the firmware as it is, which draws it at 2:1 -- for a
+# plugin that composes a wide picture and squeezes it into the 144x144 square
+# OpenDeck sends, the only way a wide image gets through OpenDeck at all.
+WIDE_FIT_SETTING = "wideFit"
+WIDE_FITS = ("letterbox", "stretch")
+WIDE_FIT_DEFAULT = "letterbox"
 
 # OpenDeck's own default (store/mod.rs): what the heartbeat restates until
 # OpenDeck's configured value has been read -- see opendeck_brightness().
@@ -205,22 +224,39 @@ def _decode_data_url(image: str) -> Optional[bytes]:
         return None
 
 
-def render_icon(raw: bytes, wide: bool) -> bytes:
+def render_icon(raw: bytes, wide: bool, fit: str = WIDE_FIT_DEFAULT) -> bytes:
     """Convert an OpenDeck-rendered image into a D200X icon PNG.
 
     The double-width screen is driven by a 196x196 icon that the firmware
-    stretches to 2:1, so a wide icon is composed on a 392x196 canvas (square
-    artwork centred, black bars either side) and then squeezed back down.
+    stretches to 2:1. In "letterbox" fit the image is placed on a 392x196
+    canvas keeping its shape (a square icon lands centred, black bars either
+    side) and the canvas is squeezed back down; in "stretch" fit the image is
+    squeezed as it is, for a picture composed at 2:1 and packed into a square
+    upstream.
     """
     with Image.open(io.BytesIO(raw)) as src:
-        img = src.convert("RGB").resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
-        if wide:
+        img = src.convert("RGB")
+        if wide and fit != "stretch":
+            scale = min(WIDE_ICON_WIDTH / img.width, ICON_SIZE / img.height)
+            size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
             canvas = Image.new("RGB", (WIDE_ICON_WIDTH, ICON_SIZE), (0, 0, 0))
-            canvas.paste(img, ((WIDE_ICON_WIDTH - ICON_SIZE) // 2, 0))
-            img = canvas.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+            canvas.paste(img.resize(size, Image.Resampling.LANCZOS),
+                         ((WIDE_ICON_WIDTH - size[0]) // 2, (ICON_SIZE - size[1]) // 2))
+            img = canvas
+        img = img.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
         out = io.BytesIO()
         img.save(out, format="PNG", optimize=True)
         return out.getvalue()
+
+
+def _wide_mode_of(settings: dict) -> Optional[str]:
+    mode = str(settings.get(WIDE_SETTING) or "").lower()
+    return mode if mode in WIDE_MODES else None
+
+
+def _wide_fit_of(settings: dict) -> Optional[str]:
+    fit = str(settings.get(WIDE_FIT_SETTING) or "").lower()
+    return fit if fit in WIDE_FITS else None
 
 
 def blank_icon() -> bytes:
@@ -576,7 +612,11 @@ class D200XPlugin:
         self._last_bundle = 0.0
         self._registered = False
         self._window_mode = WINDOW_MODE_CLOCK
-        self._wide_setting = WIDE_DEFAULT
+        self._global_wide = WIDE_DEFAULT       # from the plugin's global settings
+        self._global_fit = WIDE_FIT_DEFAULT
+        self._instances: Dict[str, dict] = {}  # visible "Wide screen" instances: context -> their settings
+        self._wide_applied: Optional[Tuple[str, str]] = None  # (mode, fit) last acted upon
+        self._wide_raw: Optional[bytes] = None  # OpenDeck's last image for the wide key, before fitting
         self._settings_seen = False
         self._wide_painted: Optional[bytes] = None  # what the last bundle put on the wide cell; None = unknown
         self._brightness = DEFAULT_BRIGHTNESS  # until OpenDeck's own value is read, at connect
@@ -750,20 +790,72 @@ class D200XPlugin:
             logger.debug("Brightness -> %d", self._brightness)
         elif event == "didReceiveGlobalSettings":
             self._on_global_settings((message.get("payload") or {}).get("settings") or {})
+        elif event in ("willAppear", "didReceiveSettings"):
+            if message.get("action") == WIDE_ACTION and message.get("context"):
+                self._on_instance(message["context"], (message.get("payload") or {}).get("settings") or {}, event)
+        elif event == "willDisappear":
+            if message.get("action") == WIDE_ACTION and message.get("context"):
+                self._on_instance_gone(message["context"])
         elif event in ("deviceDidConnect", "deviceDidDisconnect"):
             pass
         else:
             logger.debug("Ignoring event %s", event)
 
     def _on_global_settings(self, settings: dict) -> None:
-        mode = str(settings.get(WIDE_SETTING, WIDE_DEFAULT)).lower()
-        if mode not in WIDE_MODES:
-            mode = WIDE_DEFAULT
-        if mode == self._wide_setting and self._settings_seen:
+        mode = _wide_mode_of(settings) or WIDE_DEFAULT
+        fit = _wide_fit_of(settings) or WIDE_FIT_DEFAULT
+        if (mode, fit) == (self._global_wide, self._global_fit) and self._settings_seen:
             return
         self._settings_seen = True
-        self._wide_setting = mode
-        logger.info("Wide screen: %s", mode)
+        self._global_wide, self._global_fit = mode, fit
+        self._wide_changed("global settings")
+
+    # -- per-layout overrides ----------------------------------------------- #
+    #
+    # OpenDeck sends the plugin's own action events over this same socket, so
+    # every visible "Wide screen" instance is known together with its
+    # settings. One that names a mode (or fit) of its own overrides the global
+    # value while it is on screen -- the last to appear wins -- and a profile
+    # switch replays willDisappear / willAppear, so the override follows the
+    # layout: the gauges on one profile, a plugin's picture on another.
+
+    def _on_instance(self, context: str, settings: dict, event: str) -> None:
+        self._instances.pop(context, None)
+        self._instances[context] = settings
+        self._wide_changed(f"{event} {context}")
+
+    def _on_instance_gone(self, context: str) -> None:
+        if self._instances.pop(context, None) is not None:
+            self._wide_changed(f"willDisappear {context}")
+
+    @property
+    def _wide_setting(self) -> str:
+        """The effective mode: a visible instance's own, else the global one."""
+        for settings in reversed(list(self._instances.values())):
+            mode = _wide_mode_of(settings)
+            if mode:
+                return mode
+        return self._global_wide
+
+    @property
+    def _wide_fit(self) -> str:
+        for settings in reversed(list(self._instances.values())):
+            fit = _wide_fit_of(settings)
+            if fit:
+                return fit
+        return self._global_fit
+
+    def _wide_changed(self, note: str) -> None:
+        mode, fit = self._wide_setting, self._wide_fit
+        if (mode, fit) == self._wide_applied:
+            return
+        self._wide_applied = (mode, fit)
+        logger.info("Wide screen: %s, %s fit (%s)", mode, fit, note)
+        if self._wide_raw is not None:
+            try:
+                self._icons[WIDE_KEY] = render_icon(self._wide_raw, wide=True, fit=fit)
+            except Exception as exc:
+                logger.warning("Could not re-fit the wide image: %s", exc)
         self._apply_wide_mode()
 
     def _on_set_image(self, message: dict) -> None:
@@ -776,6 +868,7 @@ class D200XPlugin:
 
         if controller is None and position is None:
             self._icons.clear()
+            self._wide_raw = None
             self._schedule_flush()
             return
 
@@ -790,11 +883,15 @@ class D200XPlugin:
         raw = _decode_data_url(message.get("image") or "")
         if raw is None:
             self._icons.pop(position, None)
+            if position == WIDE_KEY:
+                self._wide_raw = None
             self._schedule_flush()
             return
 
+        if position == WIDE_KEY:
+            self._wide_raw = raw
         try:
-            icon = render_icon(raw, wide=(position == WIDE_KEY))
+            icon = render_icon(raw, wide=(position == WIDE_KEY), fit=self._wide_fit)
         except Exception as exc:
             logger.warning("Could not decode image for key %s: %s", position, exc)
             return
