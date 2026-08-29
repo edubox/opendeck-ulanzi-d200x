@@ -26,6 +26,13 @@
   reset; now it is one icon of a few dozen KiB. The rule the wide cell already
   followed applies to every cell: named in a bundle only when its picture
   changed, left alone otherwise. A reconnect still repaints everything.
+- **Bundles are laid out, not retried.** The firmware trips on a `0x00`/`0x7c`
+  byte at the start of a packet; the plugin used to rebuild the whole ZIP with a
+  random padding up to 200 times until none landed there — seconds for a page
+  of covers, and a few percent of bundles still went out malformed. The ZIP is
+  now written by hand and each entry is slid into a clean position with a small
+  padding entry (backtracking when a padding's own header is what lands on the
+  packet start): milliseconds, always clean.
 
 ## 1.2.0 — 2026-08-24
 

@@ -44,6 +44,7 @@ import sys
 import threading
 import time
 import zipfile
+import zlib
 from base64 import b64decode
 from typing import Dict, List, Optional, Tuple
 
@@ -84,12 +85,13 @@ CMD_IN_BUTTON_ALT = 0x0102
 ICON_SIZE = 196          # native icon resolution of a single screen
 WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
 
-# How many paddings to try before giving up on a clean bundle layout. A live
-# page bundles ~217 KiB, which puts ~216 bytes on a packet boundary, and each
-# has to dodge two values out of 256 -- so barely 8% of layouts come out clean
-# and 31 tries left one push in thirteen going out malformed. A try costs a few
-# milliseconds and the expected count is unchanged (~12); only the tail moves.
-BUNDLE_LAYOUT_ATTEMPTS = 200
+# The firmware mis-parses a bundle when a 0x00 or 0x7c byte is the first byte
+# of a packet (after the header packet), so entries are laid out one by one
+# and slid, with a small unreferenced padding entry, until none of their bytes
+# sits on a packet start. Padding lengths tried per entry: 1024 covers every
+# shift, the rest is slack for deflate's framing.
+BUNDLE_MAX_PAD = 1400
+BUNDLE_BAD_BYTES = (0x00, 0x7C)
 
 # Small-window (double-width screen) modes understood by the firmware.
 WINDOW_MODE_STATS = 0
@@ -265,6 +267,49 @@ def blank_icon() -> bytes:
     return out.getvalue()
 
 
+def packet_starts(offset: int, length: int) -> range:
+    """Absolute positions in [offset, offset + length) that begin a packet after the first.
+
+    send_bundle puts bytes 0..CHUNK_DATA-1 behind the header and every
+    following PACKET_SIZE bytes in a packet of their own, so those packets
+    start at CHUNK_DATA, CHUNK_DATA + PACKET_SIZE, ...
+    """
+    if length <= 0:
+        return range(0)
+    first = CHUNK_DATA + max(0, -((CHUNK_DATA - offset) // PACKET_SIZE)) * PACKET_SIZE
+    return range(first, offset + length, PACKET_SIZE)
+
+
+def bundle_layout_clean(data: bytes, offset: int = 0) -> bool:
+    """Whether no byte of ``data``, placed at ``offset`` in a bundle, starts a packet with a value the firmware trips on."""
+    return all(data[p - offset] not in BUNDLE_BAD_BYTES for p in packet_starts(offset, len(data)))
+
+
+_DOS_TIME, _DOS_DATE = 0, 0x21   # 1980-01-01 00:00, what zipfile writes for an undated entry
+
+
+def _zip_entry(name: str, data: bytes) -> Tuple[bytes, tuple]:
+    """Local file header + name + deflated data, and what the central directory will need."""
+    packer = zlib.compressobj(6, zlib.DEFLATED, -15)
+    packed = packer.compress(data) + packer.flush()
+    crc = zlib.crc32(data) & 0xFFFFFFFF
+    raw_name = name.encode("ascii")
+    local = struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 8, _DOS_TIME, _DOS_DATE,
+                        crc, len(packed), len(data), len(raw_name), 0) + raw_name + packed
+    return local, (raw_name, crc, len(packed), len(data))
+
+
+def _zip_central(meta: tuple, offset: int) -> bytes:
+    raw_name, crc, csize, usize = meta
+    return struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 0x0314, 20, 0, 8, _DOS_TIME, _DOS_DATE,
+                       crc, csize, usize, len(raw_name), 0, 0, 0, 0, 0o600 << 16, offset) + raw_name
+
+
+def _zip_pad(index: int, length: int) -> Tuple[bytes, tuple]:
+    """An unreferenced entry whose only job is to shift what follows it; its bytes are incompressible so the shift grows with ``length``."""
+    return _zip_entry(f"pad/{index}", random.Random(length).randbytes(length))
+
+
 def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> bytes:
     """Pack icons + manifest into the ZIP bundle the firmware expects.
 
@@ -273,49 +318,109 @@ def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> b
     left out whenever the firmware is the one drawing it -- otherwise every
     push flashes the icon underneath for as long as the repaint takes.
 
-    The firmware chokes on 0x00/0x7c bytes landing on a 1024-byte packet
-    boundary, so the bundle is rebuilt with differently sized padding until the
-    layout is clean.
+    The firmware chokes on a 0x00/0x7c byte at the start of a packet, so the
+    ZIP is written by hand: every entry is deflated once and, where its bytes
+    would land such a value on a packet start, slid along with a small padding
+    entry in front of it until they do not. The central directory at the end
+    gets the same treatment. A few checks per entry, instead of re-deflating
+    the whole bundle and hoping.
     """
     omit = omit or frozenset()
-    data = b""
-    for attempt in range(BUNDLE_LAYOUT_ATTEMPTS):
-        padding = "init" if attempt == 0 else "".join(
-            random.choices("abcdefghijklmnopqrstuvwxyz", k=8 + attempt * 8)
-        )
+    manifest: Dict[str, dict] = {}
+    files: List[Tuple[str, bytes]] = [("dummy.txt", b"init")]
+    written: Dict[str, bool] = {}
+    for index in SCREEN_KEYS:
+        if index in omit:
+            continue
+        entry = {"State": 0, "ViewParam": [{"Text": ""}]}
+        png = icons.get(index)
+        if png:
+            # Content-addressed so identical icons are stored once and a
+            # changed icon always gets a name the firmware hasn't cached.
+            name = f"icons/{hashlib.sha1(png).hexdigest()[:12]}.png"
+            if name not in written:
+                files.append((name, png))
+                written[name] = True
+            entry["ViewParam"][0]["Icon"] = name
+        manifest[f"{index % COLUMNS}_{index // COLUMNS}"] = entry
+    files.append(("manifest.json", json.dumps(manifest, sort_keys=True, separators=(",", ":"), indent=2).encode("ascii")))
 
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            # Written first so that retries shift every subsequent file offset.
-            zf.writestr("dummy.txt", padding)
+    entries = [_zip_entry(name, data) for name, data in files]
+    layout = _layout_bundle(entries)
+    if layout is None:
+        logger.warning("No clean bundle layout found; sending one with a bad packet start anyway")
+        layout = _layout_bundle(entries, force=True)
+    return layout
 
-            manifest: Dict[str, dict] = {}
-            written: Dict[str, bool] = {}
-            for index in SCREEN_KEYS:
-                if index in omit:
-                    continue
-                entry = {"State": 0, "ViewParam": [{"Text": ""}]}
-                png = icons.get(index)
-                if png:
-                    # Content-addressed so identical icons are stored once and a
-                    # changed icon always gets a name the firmware hasn't cached.
-                    name = f"icons/{hashlib.sha1(png).hexdigest()[:12]}.png"
-                    if name not in written:
-                        zf.writestr(name, png)
-                        written[name] = True
-                    entry["ViewParam"][0]["Icon"] = name
-                manifest[f"{index % COLUMNS}_{index // COLUMNS}"] = entry
 
-            zf.writestr("manifest.json", json.dumps(manifest, sort_keys=True,
-                                                   separators=(",", ":"), indent=2))
+def _layout_bundle(entries: List[Tuple[bytes, tuple]], force: bool = False) -> Optional[bytes]:
+    """Place the entries, padding where needed, so that no packet starts on a byte the firmware trips on.
 
-        data = buffer.getvalue()
-        if not any(data[i:i + 1] in (b"\x00", b"\x7c") for i in range(CHUNK_DATA, len(data), PACKET_SIZE)):
-            return data
+    A padding entry's own header has fixed zero bytes, so when a packet start
+    falls into it no padding length helps: the offset itself must move, i.e.
+    the previous entry needs a different padding. Hence a depth-first search
+    over the entries (depth = their number, ~15) with a budget on checks; the
+    first entry seldom needs more than a handful. The last entry is the
+    manifest, laid out together with the central directory behind it, whose
+    bytes depend on every offset chosen.
+    """
+    last = len(entries) - 1
+    pads: Dict[Tuple[int, int], Tuple[bytes, tuple]] = {}
+    chosen: List[Optional[Tuple[bytes, tuple]]] = [None] * len(entries)
+    budget = [20000]
 
-    logger.warning("No clean bundle layout after %d attempts; sending anyway",
-                   BUNDLE_LAYOUT_ATTEMPTS)
-    return data
+    def pad_for(count: int, length: int) -> Tuple[bytes, tuple]:
+        key = (count, length)
+        if key not in pads:
+            pads[key] = _zip_pad(count, length)
+        return pads[key]
+
+    def tail(records: List[Tuple[tuple, int]], offset: int, pad: Optional[Tuple[bytes, tuple]]) -> bytes:
+        recs = list(records)
+        body = b""
+        if pad is not None:
+            recs.append((pad[1], offset))
+            body = pad[0]
+        recs.append((entries[last][1], offset + len(body)))
+        body += entries[last][0]
+        central = b"".join(_zip_central(meta, at) for meta, at in recs)
+        end = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(recs), len(recs), len(central), offset + len(body), 0)
+        return body + central + end
+
+    def place(i: int, out: bytearray, records: List[Tuple[tuple, int]], count: int) -> Optional[bytes]:
+        local, meta = entries[i]
+        options = [None] + list(range(1, BUNDLE_MAX_PAD + 1))
+        for length in options:
+            if budget[0] <= 0 and not force:
+                return None
+            budget[0] -= 1
+            pad = None if length is None else pad_for(count, length)
+            offset = len(out)
+            if i == last:
+                candidate = tail(records, offset, pad)
+                if force or bundle_layout_clean(candidate, offset):
+                    return bytes(out) + candidate
+                continue
+            if pad is not None and not (force or bundle_layout_clean(pad[0], offset)):
+                continue
+            start = offset + (0 if pad is None else len(pad[0]))
+            if not (force or bundle_layout_clean(local, start)):
+                continue
+            grown = bytearray(out)
+            recs = list(records)
+            if pad is not None:
+                recs.append((pad[1], offset))
+                grown.extend(pad[0])
+            recs.append((meta, start))
+            grown.extend(local)
+            result = place(i + 1, grown, recs, count + (0 if pad is None else 1))
+            if result is not None:
+                return result
+            if force:
+                return None
+        return None
+
+    return place(0, bytearray(), [], 0)
 
 
 # --------------------------------------------------------------------------- #

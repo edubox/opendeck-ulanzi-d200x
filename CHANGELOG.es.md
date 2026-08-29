@@ -29,6 +29,14 @@
   decenas de KiB. La regla que ya seguía la celda ancha se aplica a todas:
   nombrada en un paquete solo cuando su imagen ha cambiado, intacta si no. Una
   reconexión sigue repintándolo todo.
+- **Los paquetes se disponen, no se reintentan.** El firmware tropieza con un
+  byte `0x00`/`0x7c` al inicio de un paquete; el plugin reconstruía el ZIP
+  entero con un relleno aleatorio hasta 200 veces hasta que ninguno cayera ahí:
+  segundos para una página de carátulas, y aun así un pequeño porcentaje de
+  paquetes salía mal formado. Ahora el ZIP se escribe a mano y cada entrada se
+  desplaza a una posición limpia con una pequeña entrada de relleno (con vuelta
+  atrás cuando es la propia cabecera del relleno la que cae al inicio del
+  paquete): milisegundos, siempre limpio.
 
 ## 1.2.0 — 2026-08-24
 

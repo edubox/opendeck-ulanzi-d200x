@@ -141,8 +141,18 @@ a transfer carries 1016 data bytes, the rest are raw 1024-byte chunks.
 | `IN_BUTTON` | `0x0101`/`0x0102` | input; dial byte: 0 release, 1 press, 2 left, 3 right |
 
 The firmware cannot take per-key images — only the whole ZIP bundle — and it
-mis-parses a bundle when a `0x00` or `0x7c` byte lands on a 1024-byte packet
-boundary, hence the `dummy.txt` re-padding retry loop in `build_bundle`.
+mis-parses a bundle when a `0x00` or `0x7c` byte is the first byte of a packet
+(`packet_starts`: offsets 1016, 2040, …). `build_bundle` therefore writes the
+ZIP itself (`_zip_entry` / `_zip_central`, deflate, same field values as
+`zipfile`) and `_layout_bundle` places the entries by depth-first search:
+an entry that would put a bad byte on a packet start gets an unreferenced
+`pad/N` entry in front of it whose length moves it; when a packet start falls
+into a pad's own header (fixed zero bytes: version, flags, size high bytes…)
+no length helps and the search backtracks to re-pad the previous entry. The
+manifest is always the last entry and is laid out together with the central
+directory behind it. Until 1.3.0 this was a loop re-deflating the whole
+bundle with a random `dummy.txt` up to 200 times — seconds for a page of
+covers, and a few percent of bundles still went out malformed.
 
 ## Install / test loop
 

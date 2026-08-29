@@ -185,9 +185,12 @@ paquetes de 1024 bytes. Por eso el plugin:
    pantalla ancha) y lo cachea.
 2. Agrupa las ráfagas de actualizaciones (`FLUSH_DEBOUNCE`) y limita la
    frecuencia de envíos (`MIN_BUNDLE_INTERVAL`) para no saturar el firmware.
-3. Reconstruye el paquete rellenando `dummy.txt` hasta que ningún byte `0x00` ni
-   `0x7c` caiga en un límite de paquete: es un fallo de parseo del firmware con
-   el que también topa el daemon original.
+3. Escribe el ZIP de modo que ningún byte `0x00` ni `0x7c` sea el primero de un
+   paquete: es un fallo de parseo del firmware con el que también topa el
+   daemon original. Cada entrada se comprime una sola vez y, donde dejaría uno
+   de esos bytes al inicio de un paquete, se desplaza con una pequeña entrada
+   de relleno sin referenciar; unas pocas comprobaciones por entrada,
+   milisegundos para una página completa.
 
 Una página llena de teclas vivas (un reloj, un monitor del sistema) supone un
 paquete cada pocos segundos, y todo lo que el firmware repinte en ese momento

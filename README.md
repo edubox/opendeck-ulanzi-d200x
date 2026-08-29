@@ -179,8 +179,11 @@ packets. So the plugin:
    screen) and caches it.
 2. Coalesces bursts of updates (`FLUSH_DEBOUNCE`) and rate-limits bundles
    (`MIN_BUNDLE_INTERVAL`) so the firmware is not flooded.
-3. Rebuilds the bundle, padding `dummy.txt` until no `0x00`/`0x7c` byte lands on
-   a packet boundary — a firmware parsing bug the original daemon hits too.
+3. Writes the ZIP so that no `0x00`/`0x7c` byte is the first byte of a packet —
+   a firmware parsing bug the original daemon hits too. Each entry is deflated
+   once and, where it would land such a byte on a packet start, slid along with
+   a small unreferenced padding entry; a few checks per entry, milliseconds for
+   a full page.
 
 A page full of live keys (a clock, a system monitor) means a bundle every few
 seconds, and anything the firmware repaints in that moment flickers. So when the
