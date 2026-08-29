@@ -33,6 +33,12 @@
   now written by hand and each entry is slid into a clean position with a small
   padding entry (backtracking when a padding's own header is what lands on the
   packet start): milliseconds, always clean.
+- **Smaller icons, shorter waits.** Icons go into the bundle as dithered
+  256-colour palette PNGs (about half the bytes of RGB for cover art), the
+  wait between bundles scales with the size of the previous one (0.4 s after a
+  single icon, 1.5 s after a full page) instead of a flat 1.5 s, and a burst
+  of images is flushed 0.15 s after its last one instead of 0.35 s. The log
+  line for a bundle now says how long OpenDeck took to deliver its images.
 
 ## 1.2.0 — 2026-08-24
 

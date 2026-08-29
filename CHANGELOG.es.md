@@ -37,6 +37,13 @@
   desplaza a una posición limpia con una pequeña entrada de relleno (con vuelta
   atrás cuando es la propia cabecera del relleno la que cae al inicio del
   paquete): milisegundos, siempre limpio.
+- **Iconos más pequeños, esperas más cortas.** Los iconos van en el paquete
+  como PNG de paleta de 256 colores con tramado (cerca de la mitad de bytes
+  que en RGB para una carátula), la espera entre paquetes se escala con el
+  tamaño del anterior (0,4 s tras un solo icono, 1,5 s tras una página entera)
+  en lugar de 1,5 s fijos, y una ráfaga de imágenes se envía 0,15 s después de
+  la última en lugar de 0,35 s. La línea de registro de cada paquete indica
+  ahora cuánto tardó OpenDeck en entregar sus imágenes.
 
 ## 1.2.0 — 2026-08-24
 

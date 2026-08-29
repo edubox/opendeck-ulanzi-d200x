@@ -101,6 +101,17 @@ bundle, and the wide cell is repainted -- and the window mode restated behind
 it -- only when its own picture changed. The picture on the wide cell still
 flashes the firmware's default screen for the duration of that repaint, which
 is why a plugin feeding it should avoid anything that ticks.
+
+Icons are dithered 256-colour palette PNGs (`ICON_PALETTE`; RGB doubles the
+bytes for cover art). Timing: `FLUSH_DEBOUNCE` 0.15 s after the last image of a
+burst (OpenDeck's frontend delivers one every ~40 ms), and the wait before the
+next bundle is `MIN_BUNDLE_INTERVAL`..`MAX_BUNDLE_INTERVAL` scaled by the
+previous bundle's size (`BUNDLE_KIB_PER_SECOND`) — the device decodes a page
+of covers for about a second and resets its USB interface if pushed meanwhile.
+Each "Pushed icon bundle" line reports how long OpenDeck took to deliver the
+images behind it: that, not the plugin, is where a layout switch spends its
+time (one canvas render + IPC per key, ~40 ms each, twice if the plugin re-sends
+an image OpenDeck already holds).
 What a press *does* is OpenDeck's business: key 13 fires `keyDown`/`keyUp` and
 whatever action is placed there runs, so `stats` plus a shell command on key 13
 is the intended combination. Until 1.2.0 another action on key 13 forced image

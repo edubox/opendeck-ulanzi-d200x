@@ -155,8 +155,17 @@ DIAL_BASE = 17                      # hardware index of encoder 0
 # Timing
 # --------------------------------------------------------------------------- #
 
-FLUSH_DEBOUNCE = 0.35    # coalesce a burst of setImage events into one bundle
-MIN_BUNDLE_INTERVAL = 1.5  # never push ZIP bundles faster than this
+FLUSH_DEBOUNCE = 0.15    # coalesce a burst of setImage events into one bundle (OpenDeck delivers one every ~40 ms)
+# Never push a bundle while the device may still be decoding the previous one:
+# the wait scales with that bundle's size, from MIN_BUNDLE_INTERVAL for a
+# single icon up to MAX_BUNDLE_INTERVAL for a page of covers (BUNDLE_KIB_PER_SECOND).
+MIN_BUNDLE_INTERVAL = 0.4
+MAX_BUNDLE_INTERVAL = 1.5
+BUNDLE_KIB_PER_SECOND = 400
+# Icons go into the bundle as 256-colour palette PNGs (dithered): a third of
+# the bytes of an RGB PNG for a photo, which is what a cover art key is, and
+# the device decodes and receives them that much faster. Set to False for RGB.
+ICON_PALETTE = True
 HEARTBEAT_INTERVAL = 2.0  # keep the firmware's host watchdog fed; also the gauge refresh rate
 GPU_INTERVAL = 5.0       # GPU utilisation is the expensive one to sample
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
@@ -246,6 +255,8 @@ def render_icon(raw: bytes, wide: bool, fit: str = WIDE_FIT_DEFAULT) -> bytes:
                          ((WIDE_ICON_WIDTH - size[0]) // 2, (ICON_SIZE - size[1]) // 2))
             img = canvas
         img = img.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+        if ICON_PALETTE:
+            img = img.quantize(256, dither=Image.Dither.FLOYDSTEINBERG)
         out = io.BytesIO()
         img.save(out, format="PNG", optimize=True)
         return out.getvalue()
@@ -715,6 +726,7 @@ class D200XPlugin:
         self._nudge_task: Optional[asyncio.Task] = None
         self._images_seen = False          # has OpenDeck sent any setImage since registering?
         self._last_bundle = 0.0
+        self._last_bundle_kib = 0.0
         self._registered = False
         self._window_mode = WINDOW_MODE_CLOCK
         self._global_wide = WIDE_DEFAULT       # from the plugin's global settings
@@ -722,6 +734,7 @@ class D200XPlugin:
         self._instances: Dict[str, dict] = {}  # visible "Wide screen" instances: context -> their settings
         self._wide_applied: Optional[Tuple[str, str]] = None  # (mode, fit) last acted upon
         self._wide_raw: Optional[bytes] = None  # OpenDeck's last image for the wide key, before fitting
+        self._burst: List[float] = []            # arrival times of the images behind the next bundle
         self._settings_seen = False
         self._painted: Dict[int, bytes] = {}  # what the bundles so far put on each cell; missing = unknown
         self._brightness = DEFAULT_BRIGHTNESS  # until OpenDeck's own value is read, at connect
@@ -995,6 +1008,7 @@ class D200XPlugin:
 
         if position == WIDE_KEY:
             self._wide_raw = raw
+        self._burst.append(time.monotonic())
         try:
             icon = render_icon(raw, wide=(position == WIDE_KEY), fit=self._wide_fit)
         except Exception as exc:
@@ -1047,7 +1061,8 @@ class D200XPlugin:
             self._schedule_flush()
 
     async def _flush(self) -> None:
-        wait = MIN_BUNDLE_INTERVAL - (time.monotonic() - self._last_bundle)
+        interval = min(MAX_BUNDLE_INTERVAL, max(MIN_BUNDLE_INTERVAL, self._last_bundle_kib / BUNDLE_KIB_PER_SECOND))
+        wait = interval - (time.monotonic() - self._last_bundle)
         if wait > 0:
             await asyncio.sleep(wait)
 
@@ -1081,9 +1096,15 @@ class D200XPlugin:
         bundle = await asyncio.to_thread(build_bundle, icons, omit)
         self._sent_signature = signature
         self._last_bundle = time.monotonic()
+        self._last_bundle_kib = len(bundle) / 1024
         self._hid.submit("bundle", bundle)
-        logger.info("Pushed icon bundle (%d of %d cells, %.1f KiB%s)", len(SCREEN_KEYS) - len(omit), len(SCREEN_KEYS),
-                    len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted")
+        burst, self._burst = self._burst, []
+        timing = ""
+        if burst:
+            # how long OpenDeck took to deliver the images behind this bundle, and how long ago the last one came
+            timing = f"; {len(burst)} images over {burst[-1] - burst[0]:.2f}s, last {self._last_bundle - burst[-1]:.2f}s ago"
+        logger.info("Pushed icon bundle (%d of %d cells, %.1f KiB%s%s)", len(SCREEN_KEYS) - len(omit), len(SCREEN_KEYS),
+                    len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted", timing)
         for index in SCREEN_KEYS:
             if index not in omit:
                 self._painted[index] = icons[index]
