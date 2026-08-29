@@ -1103,8 +1103,10 @@ class D200XPlugin:
         if burst:
             # how long OpenDeck took to deliver the images behind this bundle, and how long ago the last one came
             timing = f"; {len(burst)} images over {burst[-1] - burst[0]:.2f}s, last {self._last_bundle - burst[-1]:.2f}s ago"
-        logger.info("Pushed icon bundle (%d of %d cells, %.1f KiB%s%s)", len(SCREEN_KEYS) - len(omit), len(SCREEN_KEYS),
-                    len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted", timing)
+        painted = [i for i in SCREEN_KEYS if i not in omit]
+        logger.info("Pushed icon bundle (%d of %d cells%s, %.1f KiB%s%s)", len(painted), len(SCREEN_KEYS),
+                    f" {painted}" if len(painted) <= 4 else "", len(bundle) / 1024,
+                    "" if WIDE_KEY in omit else ", wide cell repainted", timing)
         for index in SCREEN_KEYS:
             if index not in omit:
                 self._painted[index] = icons[index]
