@@ -618,7 +618,7 @@ class D200XPlugin:
         self._wide_applied: Optional[Tuple[str, str]] = None  # (mode, fit) last acted upon
         self._wide_raw: Optional[bytes] = None  # OpenDeck's last image for the wide key, before fitting
         self._settings_seen = False
-        self._wide_painted: Optional[bytes] = None  # what the last bundle put on the wide cell; None = unknown
+        self._painted: Dict[int, bytes] = {}  # what the bundles so far put on each cell; missing = unknown
         self._brightness = DEFAULT_BRIGHTNESS  # until OpenDeck's own value is read, at connect
         self._stats = SystemStats()
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
@@ -706,7 +706,7 @@ class D200XPlugin:
         # way we no longer know what is on the wide cell -- or on any cell: the
         # last bundle sent is no longer what the device shows, so an identical
         # one must not be deduplicated away. The next bundle paints everything.
-        self._wide_painted = None
+        self._painted.clear()
         self._sent_signature = None
 
         # OpenDeck bakes titles into the images it renders, so the firmware must
@@ -949,18 +949,22 @@ class D200XPlugin:
         icons = {index: self._icons.get(index, self._blank) for index in SCREEN_KEYS}
         icons[WIDE_KEY] = self._wide_icon()
 
-        # The wide cell is named in a bundle only when what is on it has to
-        # change. Every cell named in a bundle is repainted when the bundle
-        # lands, and this one also drops the firmware back to its default
-        # small-window screen; a cell left out is left alone, picture and mode
-        # both. In clock and stats mode the firmware draws over the cell
-        # without clearing it, so it is blanked once -- the boot logo after a
+        # A cell is named in a bundle only when what is on it has to change:
+        # every cell named is repainted when the bundle lands, a cell left out
+        # is left alone, picture and mode both. Sending only the changed cells
+        # keeps a bundle small -- one live key is one icon, not fourteen -- and
+        # the device decodes a small bundle without the USB reset a large one
+        # provokes (see HidWorker). The wide cell matters most: painting it
+        # also drops the firmware back to its default small-window screen, so
+        # in clock and stats mode it is blanked once -- the boot logo after a
         # power cut, or an old action's icon, would otherwise show through --
-        # and then omitted while live keys elsewhere push bundle after bundle.
-        # In image mode it is painted when its icon changes and omitted while
-        # it does not, so those same bundles never make it blink. At connect
-        # nothing is known about the cell, so the first bundle always paints it.
-        omit = frozenset({WIDE_KEY}) if self._wide_painted == icons[WIDE_KEY] else frozenset()
+        # and then omitted while live keys elsewhere push bundle after bundle;
+        # in image mode it is painted when its icon changes and omitted while
+        # it does not. At connect nothing is known about any cell, so the first
+        # bundle paints them all.
+        omit = frozenset(i for i in SCREEN_KEYS if self._painted.get(i) == icons[i])
+        if len(omit) == len(SCREEN_KEYS):
+            return
 
         signature = hashlib.sha1(
             b"".join(hashlib.sha1(icons[i]).digest() for i in SCREEN_KEYS if i not in omit)
@@ -973,10 +977,12 @@ class D200XPlugin:
         self._sent_signature = signature
         self._last_bundle = time.monotonic()
         self._hid.submit("bundle", bundle)
-        logger.info("Pushed icon bundle (%d icons, %.1f KiB%s)", len(self._icons), len(bundle) / 1024,
-                    "" if WIDE_KEY in omit else ", wide cell repainted")
+        logger.info("Pushed icon bundle (%d of %d cells, %.1f KiB%s)", len(SCREEN_KEYS) - len(omit), len(SCREEN_KEYS),
+                    len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted")
+        for index in SCREEN_KEYS:
+            if index not in omit:
+                self._painted[index] = icons[index]
         if WIDE_KEY not in omit:
-            self._wide_painted = icons[WIDE_KEY]
             # Painting the cell drops the firmware back to its default
             # small-window screen -- the gauges, frozen at whatever the last
             # command carried -- drawn over what was just painted: in image

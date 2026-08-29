@@ -18,6 +18,15 @@
   width. Letterbox now also keeps the shape of non-square images instead of
   squashing them to a square first.
 
+### Changed
+
+- **Bundles carry only the cells that changed.** A key that updates every few
+  seconds — a now-playing screen, a clock — used to re-send all fourteen icons
+  (hundreds of KiB), which the device decodes slowly and answers with a USB
+  reset; now it is one icon of a few dozen KiB. The rule the wide cell already
+  followed applies to every cell: named in a bundle only when its picture
+  changed, left alone otherwise. A reconnect still repaints everything.
+
 ## 1.2.0 — 2026-08-24
 
 ### Added

@@ -20,6 +20,16 @@
   también conserva la forma de las imágenes no cuadradas en lugar de
   aplastarlas primero a un cuadrado.
 
+### Cambiado
+
+- **Los paquetes solo llevan las celdas que han cambiado.** Una tecla que se
+  actualiza cada pocos segundos —una pantalla de "sonando ahora", un reloj—
+  reenviaba los catorce iconos (cientos de KiB), que el dispositivo decodifica
+  despacio y responde con un reinicio del USB; ahora es un icono de unas
+  decenas de KiB. La regla que ya seguía la celda ancha se aplica a todas:
+  nombrada en un paquete solo cuando su imagen ha cambiado, intacta si no. Una
+  reconexión sigue repintándolo todo.
+
 ## 1.2.0 — 2026-08-24
 
 ### Añadido

@@ -93,6 +93,14 @@ the effective pair actually changed. The fit matters in `icon` mode only:
 squeezes it into OpenDeck's 144×144 square (OpenDeck's frontend draws every key
 on a square canvas and sends a JPEG, so nothing wider ever arrives) gets it
 back at full width.
+
+Since 1.3.0 every bundle names only the cells whose icon differs from what the
+device shows (`_painted`, cleared on every connect so the first bundle paints
+all); a cell left out is left alone. One live key is therefore a one-icon
+bundle, and the wide cell is repainted -- and the window mode restated behind
+it -- only when its own picture changed. The picture on the wide cell still
+flashes the firmware's default screen for the duration of that repaint, which
+is why a plugin feeding it should avoid anything that ticks.
 What a press *does* is OpenDeck's business: key 13 fires `keyDown`/`keyUp` and
 whatever action is placed there runs, so `stats` plus a shell command on key 13
 is the intended combination. Until 1.2.0 another action on key 13 forced image
