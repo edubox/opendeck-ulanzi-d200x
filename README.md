@@ -18,16 +18,21 @@ daemon while OpenDeck is running. Run one or the other, not both.
 | — | Keypad 14 | unused: it is the right half of key 13 |
 | the 2 small side buttons | Touchpoint 1 & 2 (Keypad 15/16) | buttons only, no display |
 | the 3 rotary encoders | Encoder 0–2 | turn + press |
+| — | Infobar 0 | a virtual slot with no display and no press: the home of the **Wide screen** action |
 
 That is 14 screens in total, which is why the grid is declared as 5×3 with one
 dead cell — OpenDeck can only describe rectangular grids, so the merged screen
-occupies slot 13 and slot 14 is left empty on purpose.
+occupies slot 13 and slot 14 is left empty on purpose. The device also declares
+one *infobar*, the strip OpenDeck draws between the two side buttons for the
+Stream Deck Neo. The D200X has no such display; the slot exists so that the
+**Wide screen** action has a home on every layout that costs no key, and the
+plugin paints the mode that instance selects on it.
 
 ### The double-width screen (slot 13)
 
 What this screen shows is configurable. Drop the plugin's own **Wide screen**
-action anywhere — the dead slot 14 is a natural home for it — and its property
-inspector offers:
+action anywhere — the infobar slot between the side buttons is made for it, and
+the dead slot 14 works too — and its property inspector offers:
 
 | Mode | What the screen shows |
 |---|---|
@@ -46,13 +51,24 @@ switch the screen to **Action icon** whenever it is selected. The override
 follows the profile, because OpenDeck replays the action's appear/disappear on
 every switch; a profile without the action falls back to the global setting.
 
-In **Action icon** mode the *fit* decides how the image lands on the 2:1
-screen. **Letterbox** (default) keeps its shape: a square icon sits centred
-with black bars either side. **Stretch** hands the image to the firmware as it
-is, which draws it across the whole screen — for plugins that compose a proper
-2:1 picture and squeeze it into the square, since OpenDeck renders every key
-at 144×144 before it reaches a device plugin and nothing wider can get
-through. The fit can be set globally and per layout like the mode.
+In **Action icon** mode the *fit* decides how the image lands on the 458×196
+screen — two keys plus the gap between them, so wider than 2:1. **Letterbox**
+(default) keeps its shape: a square icon sits centred with black bars either
+side. **Stretch** hands the image to the firmware as it is, which draws it
+across the whole screen — for plugins that compose a picture at 458:196 (about
+2.3:1) and squeeze it into the square, since OpenDeck renders every key at
+144×144 before it reaches a device plugin and nothing wider can get through.
+The fit can be set globally and per layout like the mode.
+
+That 144×144 is why the plugin upscales every icon to the 196×196 of a D200X
+key, and why the wide screen gets 144 pixels of width stretched over 458. The
+plugin therefore also tells OpenDeck the real sizes when it registers the
+device (`key_size` and `key_sizes`, fields stock OpenDeck ignores). An OpenDeck
+built with [plugin device key sizes](https://github.com/josbol/OpenDeck/tree/feat/plugin-device-key-size)
+renders the keys at 196×196 and the wide screen as one 458×196 key spanning
+two columns, so nothing is upscaled — and slot 14 disappears from its device
+view, covered by the wide key. An action already placed there keeps working;
+move it to the infobar slot to edit it.
 
 What a press *does* is a separate matter, decided by OpenDeck as for any other
 key: the screen fires `Keypad 13`, and the action you have placed on that slot
@@ -75,7 +91,8 @@ device plugin can only declare `rows`, `columns`, `encoders`, `touchpoints`,
 * The two side buttons render full size in a row of their own, rather than at
   half size centred alongside the dials.
 * The double-width screen shows as slot 13 plus an empty slot 14, rather than as
-  one key spanning both cells and the gap between them.
+  one key spanning both cells and the gap between them (the OpenDeck build
+  linked above draws it as one key).
 
 Both are pure layout. `Key.svelte` already supports rectangular canvases and
 scaling (it uses them for the Stream Deck Neo's infobar), so changing this would
@@ -175,8 +192,9 @@ D200X does not accept per-key images: the firmware only takes a **ZIP bundle**
 containing `manifest.json` plus every icon, written over raw HID in 1024-byte
 packets. So the plugin:
 
-1. Decodes each `setImage`, scales it to 196×196 (392×196 squeezed for the wide
-   screen) and caches it.
+1. Decodes each `setImage`, scales it to 196×196 (for the wide screen: composed
+   on a 458×196 canvas and squeezed to 196×196, which the firmware stretches
+   back) and caches it.
 2. Coalesces bursts of updates (`FLUSH_DEBOUNCE`) and rate-limits bundles
    (`MIN_BUNDLE_INTERVAL`) so the firmware is not flooded.
 3. Writes the ZIP so that no `0x00`/`0x7c` byte is the first byte of a packet —

@@ -45,7 +45,7 @@ import threading
 import time
 import zipfile
 import zlib
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from typing import Dict, List, Optional, Tuple
 
 try:
@@ -54,7 +54,7 @@ except ImportError:  # pragma: no cover - reported at runtime
     hid = None
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # pragma: no cover - reported at runtime
     Image = None
 
@@ -83,7 +83,16 @@ CMD_IN_BUTTON = 0x0101
 CMD_IN_BUTTON_ALT = 0x0102
 
 ICON_SIZE = 196          # native icon resolution of a single screen
-WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
+# The wide screen is 458x196: two cells plus the gap between them, not 2x196.
+# The firmware takes a 196x196 icon for the cell and stretches it across all
+# of it, so a wide picture is composed at 458x196 and squeezed to the square.
+WIDE_ICON_WIDTH = 458
+# Untested lead: hand the wide cell its 458x196 picture as it is, instead of
+# the 196x196 icon the firmware is known to stretch. companion-surface-d200
+# does so with `SmallViewMode` in the manifest entry; whether the D200X takes
+# it without is unknown. Only worth trying under an OpenDeck that renders the
+# wide key at 458x196 (see _send_register_device).
+WIDE_NATIVE_ICON = False
 
 # The firmware mis-parses a bundle when a 0x00 or 0x7c byte is the first byte
 # of a packet (after the header packet), so entries are laid out one by one
@@ -118,11 +127,12 @@ WIDE_DEFAULT = "clock"
 # plugin's image on another.
 WIDE_ACTION = "com.ulanzi.d200x.widescreen"
 
-# How an image lands on the 2:1 screen in "icon" mode. "letterbox" fits it,
-# keeping its shape (a square icon gets black bars either side); "stretch"
-# hands the square to the firmware as it is, which draws it at 2:1 -- for a
-# plugin that composes a wide picture and squeezes it into the 144x144 square
-# OpenDeck sends, the only way a wide image gets through OpenDeck at all.
+# How an image lands on the 458x196 screen in "icon" mode. "letterbox" fits
+# it, keeping its shape (a square icon gets black bars either side); "stretch"
+# hands the square to the firmware as it is, which draws it across the whole
+# screen -- for a plugin that composes a picture at 458:196 and squeezes it
+# into the 144x144 square OpenDeck sends, the only way a wide image gets
+# through OpenDeck at all.
 WIDE_FIT_SETTING = "wideFit"
 WIDE_FITS = ("letterbox", "stretch")
 WIDE_FIT_DEFAULT = "letterbox"
@@ -143,6 +153,13 @@ ROWS = 3
 COLUMNS = 5
 ENCODERS = 3
 TOUCHPOINTS = 2
+# A virtual slot. OpenDeck draws an "infobar" between the two touchpoints (the
+# Stream Deck Neo's strip) for any device that declares one. The D200X has
+# none -- no display, no press -- but the slot is a home for the Wide screen
+# action that costs no key and exists on every layout; the plugin paints the
+# mode that instance selects on it, so the strip reads as the setting it is.
+INFOBARS = 1
+INFOBAR_SIZE = (248, 58)  # the canvas OpenDeck renders an infobar on
 
 KEY_COUNT = ROWS * COLUMNS          # 15 grid slots
 WIDE_KEY = 13                       # the double-width screen
@@ -158,10 +175,21 @@ DIAL_BASE = 17                      # hardware index of encoder 0
 FLUSH_DEBOUNCE = 0.15    # coalesce a burst of setImage events into one bundle (OpenDeck delivers one every ~40 ms)
 # Never push a bundle while the device may still be decoding the previous one:
 # the wait scales with that bundle's size, from MIN_BUNDLE_INTERVAL for a
-# single icon up to MAX_BUNDLE_INTERVAL for a page of covers (BUNDLE_KIB_PER_SECOND).
+# single icon up to MAX_BUNDLE_INTERVAL for a page of covers. The firmware
+# takes about a second over a ~100 KiB bundle, so the rate is 100 KiB/s; at
+# the 400 first shipped, no palette bundle (~150 KiB at worst) ever waited
+# more than the minimum, and a layout switch could interrupt its own decode.
 MIN_BUNDLE_INTERVAL = 0.4
 MAX_BUNDLE_INTERVAL = 1.5
-BUNDLE_KIB_PER_SECOND = 400
+BUNDLE_KIB_PER_SECOND = 100
+# A bundle that repaints most of the screen (a layout switch) is the kind the
+# firmware sometimes fumbles, and now that bundles name only changed cells a
+# lost cell would stay wrong for good. So shortly after such a bundle -- and
+# after the silent handle reacquire that follows a firmware reset -- every
+# square cell is repainted once. The wide cell is left out: repainting it
+# blinks whatever the firmware draws there (see build_bundle).
+VERIFY_REPAINT_DELAY = 3.0
+VERIFY_REPAINT_CELLS = 6
 # Icons go into the bundle as 256-colour palette PNGs (dithered): a third of
 # the bytes of an RGB PNG for a photo, which is what a cover art key is, and
 # the device decodes and receives them that much faster. Set to False for RGB.
@@ -238,28 +266,82 @@ def _decode_data_url(image: str) -> Optional[bytes]:
 def render_icon(raw: bytes, wide: bool, fit: str = WIDE_FIT_DEFAULT) -> bytes:
     """Convert an OpenDeck-rendered image into a D200X icon PNG.
 
-    The double-width screen is driven by a 196x196 icon that the firmware
-    stretches to 2:1. In "letterbox" fit the image is placed on a 392x196
+    Stock OpenDeck renders every key at 144x144, so a square key is upscaled
+    to 196x196 here. An OpenDeck that honours the key sizes declared at
+    registration sends 196x196 for the keys and 458x196 for the wide screen,
+    and nothing is resampled but the wide squeeze.
+
+    The wide screen is driven by a 196x196 icon that the firmware stretches
+    across its 458x196. In "letterbox" fit the image is placed on a 458x196
     canvas keeping its shape (a square icon lands centred, black bars either
     side) and the canvas is squeezed back down; in "stretch" fit the image is
-    squeezed as it is, for a picture composed at 2:1 and packed into a square
-    upstream.
+    squeezed as it is, for a picture composed at 458:196 and packed into a
+    square upstream.
     """
     with Image.open(io.BytesIO(raw)) as src:
         img = src.convert("RGB")
-        if wide and fit != "stretch":
+        if wide and fit != "stretch" and img.size != (WIDE_ICON_WIDTH, ICON_SIZE):
             scale = min(WIDE_ICON_WIDTH / img.width, ICON_SIZE / img.height)
             size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
             canvas = Image.new("RGB", (WIDE_ICON_WIDTH, ICON_SIZE), (0, 0, 0))
             canvas.paste(img.resize(size, Image.Resampling.LANCZOS),
                          ((WIDE_ICON_WIDTH - size[0]) // 2, (ICON_SIZE - size[1]) // 2))
             img = canvas
-        img = img.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+        target = (WIDE_ICON_WIDTH, ICON_SIZE) if wide and WIDE_NATIVE_ICON else (ICON_SIZE, ICON_SIZE)
+        if img.size != target:
+            img = img.resize(target, Image.Resampling.LANCZOS)
         if ICON_PALETTE:
             img = img.quantize(256, dither=Image.Dither.FLOYDSTEINBERG)
         out = io.BytesIO()
         img.save(out, format="PNG", optimize=True)
         return out.getvalue()
+
+
+# What the strip on the infobar slot says, in OpenDeck's language.
+STRIP_STRINGS = {
+    "en": {"title": "WIDE SCREEN", "own": "THIS LAYOUT", "global": "ALL LAYOUTS",
+           "clock": "Clock", "stats": "System monitor", "icon": "Action icon", "off": "Off",
+           "letterbox": "letterbox", "stretch": "stretch"},
+    "es": {"title": "PANTALLA ANCHA", "own": "ESTE DISEÑO", "global": "TODOS LOS DISEÑOS",
+           "clock": "Reloj", "stats": "Monitor del sistema", "icon": "Icono de la acción", "off": "Apagada",
+           "letterbox": "con bandas", "stretch": "estirado"},
+}
+STRIP_FONTS = ("/usr/share/fonts/truetype/DejaVuSans{}.ttf", "/usr/share/fonts/TTF/DejaVuSans{}.ttf",
+               "/usr/share/fonts/truetype/Roboto-{}.ttf")
+
+
+def _strip_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
+    for pattern in STRIP_FONTS:
+        suffix = ("-Bold" if bold else "") if "DejaVu" in pattern else ("Bold" if bold else "Regular")
+        try:
+            return ImageFont.truetype(pattern.format(suffix), size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def render_infobar_strip(mode: str, fit: str, own: bool, language: str) -> str:
+    """The picture for a Wide screen instance on the infobar slot, as a data URL.
+
+    The slot has no display, so this is only ever seen in OpenDeck's device
+    view: a label naming the mode the instance selects, and whether that is
+    its own (this layout) or the global value it shows through.
+    """
+    s = STRIP_STRINGS.get(language, STRIP_STRINGS["en"])
+    main = s[mode] + (f" · {s[fit]}" if mode == "icon" else "")
+    img = Image.new("RGB", INFOBAR_SIZE, (38, 38, 38))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((0, 0, INFOBAR_SIZE[0] - 1, INFOBAR_SIZE[1] - 1), radius=8, outline=(64, 64, 64))
+    draw.text((12, 9), f"{s['title']} · {s['own'] if own else s['global']}", font=_strip_font(11), fill=(163, 163, 163))
+    draw.text((12, 26), main, font=_strip_font(19, bold=True), fill=(229, 229, 229))
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return "data:image/png;base64," + b64encode(out.getvalue()).decode("ascii")
+
+
+def _is_infobar(context: str) -> bool:
+    parts = context.split(".")
+    return len(parts) >= 3 and parts[2] == "Infobar"
 
 
 def _wide_mode_of(settings: dict) -> Optional[str]:
@@ -582,12 +664,14 @@ class HidWorker(threading.Thread):
     for ``RECONNECT_GRACE`` seconds.
     """
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_disconnect, on_input):
+    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_disconnect, on_reacquire, on_input):
         super().__init__(name="d200x-hid", daemon=True)
         self._loop = loop
         self._on_connect = on_connect
         self._on_disconnect = on_disconnect
+        self._on_reacquire = on_reacquire
         self._on_input = on_input
+        self.bundle_written = 0.0  # when the last bundle finished going over the wire; written here, read on the loop
         self._commands: "queue.Queue[Tuple[str, tuple]]" = queue.Queue()
         self._retry: Optional[Tuple[str, tuple]] = None  # a write that failed; goes out first
         self._stop = threading.Event()
@@ -633,6 +717,10 @@ class HidWorker(threading.Thread):
             self._dispatch(self._on_connect)
         else:
             logger.info("D200X HID handle reacquired")
+            # A reset may have cost the firmware cells of the bundle it was
+            # decoding; a pending retry resends that bundle, the verify
+            # repaint covers the cells it did not name.
+            self._dispatch(self._on_reacquire)
         return True
 
     def _drop(self, reason: str) -> None:
@@ -667,6 +755,7 @@ class HidWorker(threading.Thread):
             try:
                 if kind == "bundle":
                     send_bundle(self._dev, args[0])
+                    self.bundle_written = time.monotonic()
                 elif kind == "command":
                     send_command(self._dev, args[0], args[1])
             except Exception as exc:
@@ -710,10 +799,11 @@ class HidWorker(threading.Thread):
 # --------------------------------------------------------------------------- #
 
 class D200XPlugin:
-    def __init__(self, port: int, uuid: str, register_event: str):
+    def __init__(self, port: int, uuid: str, register_event: str, language: str = "en"):
         self._port = port
         self._uuid = uuid
         self._register_event = register_event
+        self._language = language if language in STRIP_STRINGS else "en"
         self._ws = None
         self._loop: asyncio.AbstractEventLoop
         self._hid: Optional[HidWorker] = None
@@ -737,6 +827,9 @@ class D200XPlugin:
         self._burst: List[float] = []            # arrival times of the images behind the next bundle
         self._settings_seen = False
         self._painted: Dict[int, bytes] = {}  # what the bundles so far put on each cell; missing = unknown
+        self._image_sizes: Dict[bool, Tuple[int, int]] = {}  # size OpenDeck renders a key (False) / the wide key (True) at
+        self._verify_handle: Optional[asyncio.TimerHandle] = None
+        self._verify_pass = False  # the next flush is the verify repaint and must not arm another
         self._brightness = DEFAULT_BRIGHTNESS  # until OpenDeck's own value is read, at connect
         self._stats = SystemStats()
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
@@ -760,6 +853,7 @@ class D200XPlugin:
             self._loop,
             lambda: self._loop.create_task(self._on_device_connected()),
             lambda: self._loop.create_task(self._on_device_disconnected()),
+            self._arm_verify_repaint,
             self._on_hid_input,
         )
 
@@ -800,8 +894,15 @@ class D200XPlugin:
                 "columns": COLUMNS,
                 "encoders": ENCODERS,
                 "touchpoints": TOUCHPOINTS,
-                "infobars": 0,
+                "infobars": INFOBARS,
                 "type": DEVICE_TYPE,
+                # The real displays. Stock OpenDeck ignores these and renders
+                # every key at 144x144; an OpenDeck with plugin device key
+                # sizes (josbol/OpenDeck, feat/plugin-device-key-size) renders
+                # the keys at 196x196 and the wide screen as one 458x196 key
+                # covering two columns -- slot 14 then vanishes from its view.
+                "key_size": {"width": ICON_SIZE, "height": ICON_SIZE},
+                "key_sizes": {str(WIDE_KEY): {"width": WIDE_ICON_WIDTH, "height": ICON_SIZE, "span": 2}},
             },
         })
 
@@ -927,6 +1028,10 @@ class D200XPlugin:
         self._settings_seen = True
         self._global_wide, self._global_fit = mode, fit
         self._wide_changed("global settings")
+        # Strips showing the global value through must follow it.
+        for context in list(self._instances):
+            if _is_infobar(context):
+                self._paint_infobar(context)
 
     # -- per-layout overrides ----------------------------------------------- #
     #
@@ -941,6 +1046,16 @@ class D200XPlugin:
         self._instances.pop(context, None)
         self._instances[context] = settings
         self._wide_changed(f"{event} {context}")
+        if _is_infobar(context):
+            self._paint_infobar(context)
+
+    def _paint_infobar(self, context: str) -> None:
+        """Draw what a Wide screen instance on the infobar slot selects, as its icon."""
+        settings = self._instances.get(context) or {}
+        mode, fit = _wide_mode_of(settings), _wide_fit_of(settings)
+        own = mode is not None or fit is not None
+        image = render_infobar_strip(mode or self._global_wide, fit or self._global_fit, own, self._language)
+        self._loop.create_task(self._send({"event": "setImage", "context": context, "payload": {"image": image, "target": 0}}))
 
     def _on_instance_gone(self, context: str) -> None:
         if self._instances.pop(context, None) is not None:
@@ -976,6 +1091,15 @@ class D200XPlugin:
                 logger.warning("Could not re-fit the wide image: %s", exc)
         self._apply_wide_mode()
 
+    def _note_image_size(self, raw: bytes, wide: bool, position: int = -1) -> None:
+        # Says which OpenDeck this is: stock renders 144x144 for every key, one
+        # that honours the declared key sizes 196x196 and 458x196 for the wide.
+        with Image.open(io.BytesIO(raw)) as img:
+            size, fmt = img.size, img.format
+        if self._image_sizes.get(wide) != size:
+            self._image_sizes[wide] = size
+            logger.info("OpenDeck renders the %s at %dx%d (key %d, %s)", "wide key" if wide else "keys", *size, position, fmt)
+
     def _on_set_image(self, message: dict) -> None:
         if message.get("device") not in (None, DEVICE_ID):
             return
@@ -1010,6 +1134,7 @@ class D200XPlugin:
             self._wide_raw = raw
         self._burst.append(time.monotonic())
         try:
+            self._note_image_size(raw, wide=(position == WIDE_KEY), position=position)
             icon = render_icon(raw, wide=(position == WIDE_KEY), fit=self._wide_fit)
         except Exception as exc:
             logger.warning("Could not decode image for key %s: %s", position, exc)
@@ -1060,12 +1185,33 @@ class D200XPlugin:
             # A bundle is already on its way out; queue another pass after it.
             self._schedule_flush()
 
+    def _arm_verify_repaint(self) -> None:
+        if self._verify_handle is not None:
+            self._verify_handle.cancel()
+        self._verify_handle = self._loop.call_later(VERIFY_REPAINT_DELAY, self._start_verify_repaint)
+
+    def _start_verify_repaint(self) -> None:
+        self._verify_handle = None
+        self._verify_pass = True
+        for index in SCREEN_KEYS:
+            if index != WIDE_KEY:
+                self._painted.pop(index, None)
+        self._sent_signature = None
+        self._schedule_flush()
+
     async def _flush(self) -> None:
         interval = min(MAX_BUNDLE_INTERVAL, max(MIN_BUNDLE_INTERVAL, self._last_bundle_kib / BUNDLE_KIB_PER_SECOND))
-        wait = interval - (time.monotonic() - self._last_bundle)
+        # The decode window opens when the bundle has finished going over the
+        # wire, not when it was queued: the write itself takes a noticeable
+        # slice of a big bundle's window.
+        sent = max(self._last_bundle, self._hid.bundle_written if self._hid else 0.0)
+        wait = interval - (time.monotonic() - sent)
         if wait > 0:
             await asyncio.sleep(wait)
 
+        # Read after the sleep, so a verify armed while this flush waited is
+        # consumed by it rather than arming a second pass.
+        verify, self._verify_pass = self._verify_pass, False
         icons = {index: self._icons.get(index, self._blank) for index in SCREEN_KEYS}
         icons[WIDE_KEY] = self._wide_icon()
 
@@ -1104,12 +1250,15 @@ class D200XPlugin:
             # how long OpenDeck took to deliver the images behind this bundle, and how long ago the last one came
             timing = f"; {len(burst)} images over {burst[-1] - burst[0]:.2f}s, last {self._last_bundle - burst[-1]:.2f}s ago"
         painted = [i for i in SCREEN_KEYS if i not in omit]
-        logger.info("Pushed icon bundle (%d of %d cells%s, %.1f KiB%s%s)", len(painted), len(SCREEN_KEYS),
+        logger.info("Pushed icon bundle (%d of %d cells%s, %.1f KiB%s%s%s)", len(painted), len(SCREEN_KEYS),
                     f" {painted}" if len(painted) <= 4 else "", len(bundle) / 1024,
-                    "" if WIDE_KEY in omit else ", wide cell repainted", timing)
+                    "" if WIDE_KEY in omit else ", wide cell repainted",
+                    ", verify repaint" if verify else "", timing)
         for index in SCREEN_KEYS:
             if index not in omit:
                 self._painted[index] = icons[index]
+        if not verify and len(painted) >= VERIFY_REPAINT_CELLS:
+            self._arm_verify_repaint()
         if WIDE_KEY not in omit:
             # Painting the cell drops the firmware back to its default
             # small-window screen -- the gauges, frozen at whatever the last
@@ -1215,7 +1364,11 @@ def main() -> int:
         return 1
 
     args = parse_args(sys.argv[1:])
-    plugin = D200XPlugin(args.port, args.uuid, args.register_event)
+    try:
+        language = str(json.loads(args.info).get("application", {}).get("language", "en"))[:2].lower()
+    except (ValueError, AttributeError):
+        language = "en"
+    plugin = D200XPlugin(args.port, args.uuid, args.register_event, language)
     try:
         asyncio.run(plugin.run())
     except KeyboardInterrupt:

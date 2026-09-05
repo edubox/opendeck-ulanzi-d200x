@@ -15,10 +15,34 @@
 - **Un ajuste para las imágenes en la pantalla ancha.** *Con bandas* (el valor
   por defecto, sin cambios) mantiene cuadrado un icono cuadrado, con bandas
   negras a los lados; *Estirado* entrega la imagen al firmware tal cual, de
-  modo que un plugin que compone una imagen 2:1 y la comprime en el cuadrado
-  de 144×144 que envía OpenDeck la recupera a todo lo ancho. Con bandas ahora
-  también conserva la forma de las imágenes no cuadradas en lugar de
-  aplastarlas primero a un cuadrado.
+  modo que un plugin que compone una imagen a los 458:196 de la pantalla y la
+  comprime en el cuadrado de 144×144 que envía OpenDeck la recupera a todo lo
+  ancho. Con bandas ahora también conserva la forma de las imágenes no
+  cuadradas en lugar de aplastarlas primero a un cuadrado.
+
+- **El plugin declara a OpenDeck el tamaño real de sus teclas.** El
+  dispositivo se registra con `key_size` 196×196 y la pantalla ancha como una
+  tecla de 458×196 que abarca dos columnas. El OpenDeck de serie ignora los
+  campos y sigue enviando 144×144; un OpenDeck con [tamaños de tecla para
+  dispositivos de plugin](https://github.com/josbol/OpenDeck/tree/feat/plugin-device-key-size)
+  renderiza a esos tamaños, así que nada se escala, y oculta el hueco 14 tras
+  la tecla ancha.
+- **Un sitio para la acción Wide screen que no cuesta una tecla.** El
+  dispositivo declara un hueco *infobar* —la franja que OpenDeck dibuja entre
+  los dos botones laterales para la Stream Deck Neo; en el D200X no tiene
+  pantalla ni pulsación—. La acción **Wide screen** puede estar ahí en cada
+  diseño, y su icono muestra el modo que selecciona y si es el propio del
+  diseño o el valor global. El hueco muerto 14 sigue sirviendo, en los OpenDeck
+  que lo muestran.
+
+### Arreglado
+
+- **Un icono cuadrado en la pantalla ancha salía un 17 % más ancho de la
+  cuenta.** La pantalla mide 458×196, no 392×196: abarca dos teclas *y* el
+  hueco entre ellas, y el firmware estira lo que recibe a todo ese ancho. *Con
+  bandas* compone ahora en un lienzo de 458 de ancho, así que un icono cuadrado
+  vuelve a ser cuadrado; una imagen pensada para *Estirado* debe componerse a
+  458:196 (unos 2,3:1), no a 2:1.
 
 ### Cambiado
 
@@ -28,7 +52,11 @@
   despacio y responde con un reinicio del USB; ahora es un icono de unas
   decenas de KiB. La regla que ya seguía la celda ancha se aplica a todas:
   nombrada en un paquete solo cuando su imagen ha cambiado, intacta si no. Una
-  reconexión sigue repintándolo todo.
+  reconexión sigue repintándolo todo. Y como una celda que el firmware pierda
+  quedaría ahora mal hasta que su imagen volviera a cambiar, a un paquete que
+  repinta la mayor parte de la pantalla —un cambio de diseño, el tipo que el
+  firmware a veces estropea— le sigue unos segundos después un paquete que
+  repinta todas las celdas cuadradas.
 - **Los paquetes se disponen, no se reintentan.** El firmware tropieza con un
   byte `0x00`/`0x7c` al inicio de un paquete; el plugin reconstruía el ZIP
   entero con un relleno aleatorio hasta 200 veces hasta que ninguno cayera ahí:

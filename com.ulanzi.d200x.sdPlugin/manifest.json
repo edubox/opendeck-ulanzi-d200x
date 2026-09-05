@@ -14,7 +14,7 @@
 			"Tooltip": "Choose what the double-width screen shows: clock, system monitor, the action's icon, or nothing. A press always goes to that action.",
 			"Icon": "assets/widescreen",
 			"States": [{ "Image": "assets/widescreen", "ShowTitle": false }],
-			"Controllers": ["Keypad"],
+			"Controllers": ["Keypad", "Infobar"],
 			"SupportedInMultiActions": false,
 			"PropertyInspectorPath": "propertyInspector/widescreen.html"
 		}

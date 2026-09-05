@@ -19,16 +19,23 @@ sustituye al daemon de `ulanzi_manager`. Usa uno u otro, no los dos a la vez.
 | — | Keypad 14 | sin usar: es la mitad derecha de la tecla 13 |
 | los 2 botones laterales pequeños | Touchpoint 1 y 2 (Keypad 15/16) | solo botones, sin pantalla |
 | las 3 ruletas | Encoder 0–2 | giro y pulsación |
+| — | Infobar 0 | un hueco virtual sin pantalla ni pulsación: el sitio de la acción **Wide screen** |
 
 Son 14 pantallas en total, y por eso la rejilla se declara como 5×3 con una
 celda muerta: OpenDeck solo sabe describir rejillas rectangulares, así que la
-pantalla fusionada ocupa el hueco 13 y el 14 se deja vacío a propósito.
+pantalla fusionada ocupa el hueco 13 y el 14 se deja vacío a propósito. El
+dispositivo declara además una *infobar*, la franja que OpenDeck dibuja entre
+los dos botones laterales para la Stream Deck Neo. El D200X no tiene tal
+pantalla; el hueco existe para que la acción **Wide screen** tenga en cada
+diseño un sitio que no cueste una tecla, y el plugin pinta en él el modo que
+esa instancia selecciona.
 
 ### La pantalla doble (hueco 13)
 
 Lo que muestra esta pantalla es configurable. Pon la acción **Wide screen** del
-propio plugin donde quieras —el hueco muerto 14 es un sitio natural para ella—
-y su inspector de propiedades te ofrece:
+propio plugin donde quieras —el hueco de la infobar entre los botones laterales
+está hecho para ella, y el hueco muerto 14 también sirve— y su inspector de
+propiedades te ofrece:
 
 | Modo | Qué muestra la pantalla |
 |---|---|
@@ -48,13 +55,26 @@ cambio sigue al perfil, porque OpenDeck repite el aparecer/desaparecer de la
 acción en cada cambio; un perfil sin la acción vuelve al ajuste global.
 
 En el modo **Icono de la acción**, el *ajuste* decide cómo se coloca la imagen
-en la pantalla 2:1. **Con bandas** (por defecto) conserva su forma: un icono
+en la pantalla de 458×196 —dos teclas más el hueco entre ellas, así que más
+ancha que 2:1—. **Con bandas** (por defecto) conserva su forma: un icono
 cuadrado queda centrado con bandas negras a los lados. **Estirado** entrega la
 imagen al firmware tal cual, que la dibuja en toda la pantalla: para plugins
-que componen una imagen 2:1 y la comprimen en el cuadrado, ya que OpenDeck
-renderiza cada tecla a 144×144 antes de que llegue a un plugin de dispositivo
-y nada más ancho puede pasar. El ajuste puede fijarse en global y por diseño,
-igual que el modo.
+que componen una imagen a 458:196 (unos 2,3:1) y la comprimen en el cuadrado,
+ya que OpenDeck renderiza cada tecla a 144×144 antes de que llegue a un plugin
+de dispositivo y nada más ancho puede pasar. El ajuste puede fijarse en global
+y por diseño, igual que el modo.
+
+Ese 144×144 es la razón de que el plugin escale cada icono a los 196×196 de
+una tecla del D200X, y de que la pantalla ancha reciba 144 píxeles de ancho
+estirados sobre 458. Por eso el plugin también le dice a OpenDeck los tamaños
+reales al registrar el dispositivo (`key_size` y `key_sizes`, campos que el
+OpenDeck de serie ignora). Un OpenDeck compilado con [tamaños de tecla para
+dispositivos de plugin](https://github.com/josbol/OpenDeck/tree/feat/plugin-device-key-size)
+renderiza las teclas a 196×196 y la pantalla ancha como una sola tecla de
+458×196 que abarca dos columnas, de modo que nada se escala —y el hueco 14
+desaparece de su vista del dispositivo, cubierto por la tecla ancha. Una
+acción ya colocada ahí sigue funcionando; muévela al hueco de la infobar para
+editarla.
 
 Lo que hace una *pulsación* es otra cosa, y la decide OpenDeck como en
 cualquier otra tecla: la pantalla dispara `Keypad 13` y se ejecuta la acción
@@ -78,7 +98,8 @@ frontend de OpenDeck (`src/components/DeviceView.svelte`):
 * Los dos botones laterales se pintan a tamaño completo en una fila propia, en
   vez de a la mitad de tamaño y centrados junto a las ruletas.
 * La pantalla doble se ve como el hueco 13 más un hueco 14 vacío, en vez de como
-  una sola tecla que ocupe ambas celdas y el espacio entre ellas.
+  una sola tecla que ocupe ambas celdas y el espacio entre ellas (el OpenDeck
+  enlazado más arriba la dibuja como una sola tecla).
 
 Las dos son pura maquetación. `Key.svelte` ya admite lienzos rectangulares y
 escalado (los usa para la infobar de la Stream Deck Neo), así que cambiarlo
@@ -181,8 +202,9 @@ La D200X no acepta imágenes tecla a tecla: el firmware solo admite un **paquete
 ZIP** con `manifest.json` más todos los iconos, escrito por HID en bruto en
 paquetes de 1024 bytes. Por eso el plugin:
 
-1. Decodifica cada `setImage`, lo escala a 196×196 (392×196 comprimido para la
-   pantalla ancha) y lo cachea.
+1. Decodifica cada `setImage`, lo escala a 196×196 (para la pantalla ancha:
+   compuesto en un lienzo de 458×196 y comprimido a 196×196, que el firmware
+   vuelve a estirar) y lo cachea.
 2. Agrupa las ráfagas de actualizaciones (`FLUSH_DEBOUNCE`) y limita la
    frecuencia de envíos (`MIN_BUNDLE_INTERVAL`) para no saturar el firmware.
 3. Escribe el ZIP de modo que ningún byte `0x00` ni `0x7c` sea el primero de un

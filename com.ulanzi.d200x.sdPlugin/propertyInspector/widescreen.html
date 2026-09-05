@@ -82,10 +82,10 @@
 						"keep the system monitor on one layout and an action's icon on another.",
 					fit: "Action icon fit",
 					letterbox: "Letterbox (keep the icon's shape)",
-					stretch: "Stretch (icon drawn for the 2:1 screen)",
+					stretch: "Stretch (icon composed for the 458×196 screen)",
 					fitHint:
 						"In Action icon mode: Letterbox keeps a square icon square with black bars either side; " +
-						"Stretch draws the image across the whole screen, for plugins that compose a 2:1 picture " +
+						"Stretch draws the image across the whole screen, for plugins that compose a 458×196 picture (about 2.3:1) " +
 						"and squeeze it into the square OpenDeck sends.",
 				},
 				es: {
@@ -107,10 +107,10 @@
 						"el monitor del sistema en un diseño y el icono de una acción en otro.",
 					fit: "Ajuste del icono",
 					letterbox: "Con bandas (conserva la forma del icono)",
-					stretch: "Estirado (icono pensado para la pantalla 2:1)",
+					stretch: "Estirado (icono pensado para la pantalla de 458×196)",
 					fitHint:
 						"En el modo Icono de la acción: Con bandas mantiene cuadrado un icono cuadrado, con bandas negras a los lados; " +
-						"Estirado dibuja la imagen en toda la pantalla, para plugins que componen una imagen 2:1 " +
+						"Estirado dibuja la imagen en toda la pantalla, para plugins que componen una imagen de 458×196 (unos 2,3:1) " +
 						"y la comprimen en el cuadrado que envía OpenDeck.",
 				},
 			};
@@ -199,7 +199,7 @@
 			<label data-string="fit" for="fit">Action icon fit</label>
 			<select id="fit">
 				<option value="letterbox" data-string="letterbox">Letterbox (keep the icon's shape)</option>
-				<option value="stretch" data-string="stretch">Stretch (icon drawn for the 2:1 screen)</option>
+				<option value="stretch" data-string="stretch">Stretch (icon composed for the 458×196 screen)</option>
 			</select>
 		</div>
 		<p data-string="fitHint"></p>
@@ -219,7 +219,7 @@
 			<select id="layoutFit">
 				<option value="" data-string="same">Same as everywhere</option>
 				<option value="letterbox" data-string="letterbox">Letterbox (keep the icon's shape)</option>
-				<option value="stretch" data-string="stretch">Stretch (icon drawn for the 2:1 screen)</option>
+				<option value="stretch" data-string="stretch">Stretch (icon composed for the 458×196 screen)</option>
 			</select>
 		</div>
 		<p data-string="layoutHint"></p>

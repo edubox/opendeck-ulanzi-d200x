@@ -13,10 +13,31 @@
   switches. Profiles without the action keep the global setting.
 - **A fit for images on the wide screen.** *Letterbox* (the unchanged default)
   keeps a square icon square, with black bars either side; *Stretch* passes the
-  image to the firmware untouched, so a plugin that composes a 2:1 picture and
-  squeezes it into the 144×144 square OpenDeck sends gets it back at full
-  width. Letterbox now also keeps the shape of non-square images instead of
-  squashing them to a square first.
+  image to the firmware untouched, so a plugin that composes a picture at the
+  screen's 458:196 and squeezes it into the 144×144 square OpenDeck sends gets
+  it back at full width. Letterbox now also keeps the shape of non-square
+  images instead of squashing them to a square first.
+
+- **The plugin declares its real key sizes to OpenDeck.** The device is
+  registered with `key_size` 196×196 and the wide screen as a 458×196 key
+  spanning two columns. Stock OpenDeck ignores the fields and keeps sending
+  144×144; an OpenDeck with [plugin device key sizes](https://github.com/josbol/OpenDeck/tree/feat/plugin-device-key-size)
+  renders at those sizes, so nothing is upscaled, and hides slot 14 behind the
+  wide key.
+- **A home for the Wide screen action that costs no key.** The device declares
+  an *infobar* slot — the strip OpenDeck draws between the two side buttons for
+  the Stream Deck Neo; on the D200X it has no display and no press. The
+  **Wide screen** action can sit there on every layout, and its icon there
+  shows the mode it selects and whether that is the layout's own or the global
+  value. The dead slot 14 still works, on OpenDeck builds that show it.
+
+### Fixed
+
+- **A square icon on the wide screen came out 17 % too wide.** The screen is
+  458×196, not 392×196: it spans two keys *and* the gap between them, and the
+  firmware stretches whatever it is given across all of it. *Letterbox* now
+  composes on a 458-wide canvas, so a square icon is square again; a picture
+  meant for *Stretch* should be composed at 458:196 (about 2.3:1), not 2:1.
 
 ### Changed
 
@@ -25,7 +46,11 @@
   (hundreds of KiB), which the device decodes slowly and answers with a USB
   reset; now it is one icon of a few dozen KiB. The rule the wide cell already
   followed applies to every cell: named in a bundle only when its picture
-  changed, left alone otherwise. A reconnect still repaints everything.
+  changed, left alone otherwise. A reconnect still repaints everything. And
+  because a cell the firmware loses would now stay wrong until its picture
+  next changed, a bundle that repaints most of the screen — a layout switch,
+  the kind the firmware sometimes fumbles — is followed a few seconds later by
+  one bundle that repaints every square cell.
 - **Bundles are laid out, not retried.** The firmware trips on a `0x00`/`0x7c`
   byte at the start of a packet; the plugin used to rebuild the whole ZIP with a
   random padding up to 200 times until none landed there — seconds for a page

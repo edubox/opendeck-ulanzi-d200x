@@ -68,10 +68,23 @@ one dead cell. The mapping to hardware indices is the identity:
 | Keypad 14 | — | phantom: the right half of key 13, never addressed |
 | Keypad 15/16 | side buttons | declared as the 2 touchpoints |
 | Encoder 0/1/2 | dials 17/18/19 | turn + press |
+| Infobar 0 | — | virtual: no display, no press; the home of the Wide screen action, on which `_paint_infobar` draws the mode it selects (248×58 strip, `STRIP_STRINGS`, language from `-info`) |
 
 `DEVICE_ID = "ulanzi-d200x"` and `manifest.json`'s `DeviceNamespace` must stay in
 sync: OpenDeck looks the namespace up as `device_id[..2]`, and it must be exactly
 two characters (`"ul"`).
+
+`_send_register_device` also declares the displays: `key_size` 196×196 and
+`key_sizes["13"]` 458×196 with `span` 2. Stock OpenDeck (≤ 2.14) ignores both
+and renders every key on a 144×144 canvas (`Key.svelte`, `DeviceView.svelte`,
+the JPEG forwarded untouched to a plugin device). The fork at
+`~/source/OpenDeck` (github `josbol/OpenDeck`, branch
+`feat/plugin-device-key-size`, offered upstream) honours them: keys render at
+196×196, the wide key as one 458×196 cell fitted over two grid cells, and
+slot 14 is not drawn — an action left there still gets `willAppear` but
+cannot be edited. `render_icon` skips the resample when the image already
+has the target size; `WIDE_NATIVE_ICON` (untested) would send the wide cell
+its 458×196 picture unsqueezed.
 
 ## The wide screen (key 13)
 
@@ -80,7 +93,8 @@ One global setting, `{"wideMode": "clock" | "stats" | "icon" | "off",
 `~/.config/opendeck/settings/com.ulanzi.d200x.sdPlugin.json` and edited from
 the **Wide screen** action's property inspector (`com.ulanzi.d200x.widescreen`).
 The setting alone decides what the screen *shows*, wherever that action sits
-(the user keeps it on the dead slot 14). Since 1.3.0 a placed instance's own
+(the user keeps it on the infobar slot since 2026-09-05, on the dead slot 14
+before; the fork hides 14 behind the wide key). Since 1.3.0 a placed instance's own
 settings (same two keys, delivered with `willAppear` / `didReceiveSettings`,
 withdrawn by `willDisappear`) override the global values while it is visible,
 the last instance to appear winning: OpenDeck replays those events on every
@@ -88,11 +102,18 @@ profile switch, so the override follows the layout. `_wide_setting` and
 `_wide_fit` are properties resolving instance-then-global; `_wide_changed`
 re-fits the cached raw wide image (`_wide_raw`) and applies the mode only when
 the effective pair actually changed. The fit matters in `icon` mode only:
-`letterbox` fits the image into the 392×196 canvas keeping its shape,
-`stretch` squeezes it as it is — a plugin that composes a 2:1 picture and
-squeezes it into OpenDeck's 144×144 square (OpenDeck's frontend draws every key
-on a square canvas and sends a JPEG, so nothing wider ever arrives) gets it
-back at full width.
+`letterbox` fits the image into a 458×196 canvas keeping its shape and
+squeezes that to the 196×196 icon the firmware takes for the cell,
+`stretch` squeezes the image as it is — a plugin that composes a picture at
+458:196 and squeezes it into OpenDeck's 144×144 square (OpenDeck's frontend
+draws every key on a square canvas and sends a JPEG, so nothing wider ever
+arrives) gets it back at full width. The screen really is 458×196 — two cells
+plus the gap between them, not 2×196 — and the firmware stretches the cell's
+icon across all of it; until 1.3.0 the canvas was 392 wide and a square icon
+came out 17 % too wide. companion-surface-d200's native 458×196 image with
+`SmallViewMode` is untested here and brings no detail back under stock
+OpenDeck, whose 144×144 is the bottleneck; under the fork that renders the
+wide key at 458×196 it is the experiment worth running (`WIDE_NATIVE_ICON`).
 
 Since 1.3.0 every bundle names only the cells whose icon differs from what the
 device shows (`_painted`, cleared on every connect so the first bundle paints
@@ -100,14 +121,25 @@ all); a cell left out is left alone. One live key is therefore a one-icon
 bundle, and the wide cell is repainted -- and the window mode restated behind
 it -- only when its own picture changed. The picture on the wide cell still
 flashes the firmware's default screen for the duration of that repaint, which
-is why a plugin feeding it should avoid anything that ticks.
+is why a plugin feeding it should avoid anything that ticks. The trade-off of
+the diff: a cell the firmware loses (it fumbles big bundles now and then) has
+no later bundle to heal it — static keys went missing after layout switches,
+seen 2026-09-01. Hence the **verify repaint**: a bundle painting
+`VERIFY_REPAINT_CELLS`+ cells (a layout switch), or a silent HID reacquire
+(a firmware reset), arms a one-shot repaint of every square cell
+`VERIFY_REPAINT_DELAY` after things settle (`_verify_pass` keeps it from
+re-arming itself; the wide cell is left out so it never blinks).
 
 Icons are dithered 256-colour palette PNGs (`ICON_PALETTE`; RGB doubles the
 bytes for cover art). Timing: `FLUSH_DEBOUNCE` 0.15 s after the last image of a
 burst (OpenDeck's frontend delivers one every ~40 ms), and the wait before the
 next bundle is `MIN_BUNDLE_INTERVAL`..`MAX_BUNDLE_INTERVAL` scaled by the
-previous bundle's size (`BUNDLE_KIB_PER_SECOND`) — the device decodes a page
-of covers for about a second and resets its USB interface if pushed meanwhile.
+previous bundle's size (`BUNDLE_KIB_PER_SECOND`, 100 — the device decodes a
+page of covers for about a second and resets its USB interface if pushed
+meanwhile; at the 400 first shipped no palette bundle ever waited more than
+the minimum, and layout switches lost cells). The wait counts from when the
+worker finished *writing* the bundle (`HidWorker.bundle_written`), not from
+when it was queued.
 Each "Pushed icon bundle" line reports how long OpenDeck took to deliver the
 images behind it: that, not the plugin, is where a layout switch spends its
 time (one canvas render + IPC per key, ~40 ms each, twice if the plugin re-sends
