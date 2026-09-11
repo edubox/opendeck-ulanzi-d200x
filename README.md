@@ -26,22 +26,25 @@ occupies slot 13 and slot 14 is left empty on purpose.
 ### The double-width screen (slot 13)
 
 What this screen shows is configurable. Drop the plugin's own **Wide screen**
-action on it and its property inspector offers:
+action anywhere — the dead slot 14 is a natural home for it — and its property
+inspector offers:
 
 | Mode | What the screen shows |
 |---|---|
 | **Clock** (default) | the clock built into the device |
 | **System monitor** | the firmware's CPU / RAM / GPU gauges |
+| **Action icon** | the icon of whatever action sits on slot 13, letterboxed so it is not stretched; black while the slot is empty |
 | **Off** | black |
 
-The setting is global rather than per-key: it applies to the wide screen whether
-or not the action is sitting on it, so it also decides what an **empty** slot 13
-shows.
+The setting is global rather than per-key, and it is the only thing that
+decides what the screen shows: it applies whether or not the **Wide screen**
+action is sitting on slot 13, and whatever else is there.
 
-Drop any **other** action there instead and the screen switches to image mode
-and renders that action's icon, letterboxed so it is not stretched.
-
-Either way the screen stays pressable and fires `Keypad 13`.
+What a press *does* is a separate matter, decided by OpenDeck as for any other
+key: the screen fires `Keypad 13`, and the action you have placed on that slot
+runs. So the system monitor with a shell command behind it is a perfectly
+normal set-up — pick **Action icon** only when you would rather
+see that action's icon than the clock or the gauges.
 
 The device does not measure the host: the firmware draws whatever percentages
 the last status update carried. The plugin samples `/proc/stat` and
@@ -145,6 +148,12 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 
 Then restart OpenDeck.
 
+`--link` only works with **Developer mode** enabled in OpenDeck's settings:
+OpenDeck serves plugin icons and property inspectors from its own web server
+and, outside developer mode, refuses any file that does not resolve inside its
+plugins directory — a symlinked plugin shows a warning badge on its action and
+an empty property inspector.
+
 ## How it works
 
 OpenDeck renders each key to a JPEG data URL and pushes it with `setImage`. The
@@ -162,12 +171,25 @@ packets. So the plugin:
 A page full of live keys (a clock, a system monitor) means a bundle every few
 seconds, and anything the firmware repaints in that moment flickers. So when the
 firmware is the one drawing the wide screen — clock or system monitor — that
-cell gets no manifest entry at all, and the mode is only restated when it
-actually changes. Re-sending it on a timer makes the firmware repaint the clock,
-which reads as a blink.
+cell gets no manifest entry at all, and the mode command goes out only when the
+mode changes or a bundle has just painted the cell (which knocks the firmware
+back to its default screen). Re-sending the clock mode on a timer makes the
+firmware repaint the clock, which reads as a blink. The system monitor is the
+exception: its gauges only show what the last command carried, so it is fed
+fresh percentages every two seconds, and the firmware redraws the numbers
+without blinking.
 
 The device keeps time by itself, so seeding the clock once when it connects is
-enough. Only the system monitor needs feeding, every two seconds.
+enough.
+
+The firmware also expects to hear from the host regularly: left in silence for
+a few minutes it decides OpenDeck has gone away and drops back to its own
+standalone screens ([#1](https://github.com/edubox/opendeck-ulanzi-d200x/issues/1)).
+Feeding the system monitor covers that; in every other mode the plugin
+restates the brightness every two seconds instead — the one command that
+cannot change what is on screen. OpenDeck only sends the brightness when it
+changes, never at start-up, so the plugin reads its starting value from
+OpenDeck's `settings.json` (and falls back to OpenDeck's default, 50).
 
 Input reports are decoded on the same HID thread and forwarded as `keyDown` /
 `keyUp` / `encoderChange` / `encoderDown` / `encoderUp`.
@@ -195,8 +217,16 @@ turned this into an infinite loop in an earlier attempt.
 
 **The device appears but the screens stay blank.** Check the log for
 `Pushed icon bundle`. If that line never appears, OpenDeck is not sending
-images; if it appears but the screens do not change, something else is talking
-to the device — make sure `ulanzi_manager`'s daemon is not running.
+images — right after an OpenDeck start that is a known race (the device
+registered before OpenDeck's window was ready), which the plugin recovers from
+by itself within about ten seconds (`No images from OpenDeck yet` in the log).
+If it appears but the screens do not change, something else is talking to the
+device — make sure `ulanzi_manager`'s daemon is not running.
+
+**The device drops back to its own screens after a while.** The firmware has
+given up on the host. Since 1.2.0 the plugin keeps it fed in every mode; if it
+still happens, check the log for `heartbeat every 2s` after `Registered device`
+and make sure nothing else is talking to the device.
 
 **Only one process may drive the device.** If you have also installed another
 D200-family device plugin (for example `com.glmagalhaes.ulanzi.d200.sdPlugin`),
@@ -223,7 +253,7 @@ Set `D200X_DEBUG=1` in the environment for verbose output.
 |---|---|---|
 | `SET_BUTTONS` | `0x0001` | icon/manifest ZIP bundle |
 | `SET_SMALL_WINDOW` | `0x0006` | wide screen mode: `0` stats, `1` clock, `2` image |
-| `SET_BRIGHTNESS` | `0x000a` | 0–100 |
+| `SET_BRIGHTNESS` | `0x000a` | 0–100; restated every 2 s as the keep-alive outside the system monitor |
 | `SET_LABEL_STYLE` | `0x000b` | disabled here — OpenDeck bakes titles into the image |
 | `IN_BUTTON` | `0x0101` / `0x0102` | key and dial input |
 

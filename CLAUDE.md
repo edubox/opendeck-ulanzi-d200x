@@ -11,10 +11,27 @@ be dropped on its keys, side buttons and dials. It is not a standalone
 controller.
 
 The predecessor project — a standalone daemon plus PyQt GUI for the same device —
-lives at `~/Proyectos/Ulanzi-Deck-Linux-edu`. Its `ulanzi_manager/device.py` is
-the reference implementation of the wire protocol and is worth reading when a
-protocol question comes up. Both drive the same USB device, so **only one may run
-at a time**.
+is a fork of [Tyaaa-aa/Ulanzi-Deck-Linux](https://github.com/Tyaaa-aa/Ulanzi-Deck-Linux),
+checked out on some machines as `~/Proyectos/Ulanzi-Deck-Linux-edu` (not on
+this one; clone upstream into the scratchpad instead). Its
+`ulanzi_manager/device.py` is the reference implementation of the wire protocol.
+Both drive the same USB device, so **only one may run at a time**.
+
+Two other public reverse-engineering efforts know more than it does and are
+worth cloning when a protocol question comes up:
+
+- [jcalado/companion-surface-d200](https://github.com/jcalado/companion-surface-d200)
+  (`src/protocol.ts`, `src/zip-builder.ts`; ported from redphx/strmdck): the
+  manifest key `SmallViewMode` for the `3_2` slot, a native 458×196 wide image,
+  digital clock modes 200–203, `LOCKSCREEN`/`UNLOCKSCREEN` (`0x000f`/`0x0010`),
+  `PARTIALLY_UPDATE_BUTTONS` (`0x000d`), the `0x0303` device-info report.
+- [marcelobrake/ulanzi-linux](https://github.com/marcelobrake/ulanzi-linux)
+  (`docs/protocol.md`, `src/ulanzi_linux/infrastructure/ulanzi_d200.py`): the
+  firmware watchdog, and a `sentinel.txt` trick for a parser that may drop the
+  last archive entry.
+
+Nothing they describe beyond what this plugin already sends has been tried on
+the D200X here.
 
 Remote: `git@github.com:edubox/opendeck-ulanzi-d200x.git`, branch `main`.
 
@@ -58,17 +75,35 @@ two characters (`"ul"`).
 
 ## The wide screen (key 13)
 
-One global setting, `{"wideMode": "clock" | "stats" | "off"}`, stored by OpenDeck
-in `~/.config/opendeck/settings/com.ulanzi.d200x.sdPlugin.json` and edited from
-the **Wide screen** action's property inspector (`com.ulanzi.d200x.widescreen`).
-It applies whether or not that action is on key 13, so it also governs the empty
-slot. Any *other* action there wins and its icon is rendered instead.
+One global setting, `{"wideMode": "clock" | "stats" | "icon" | "off"}`, stored
+by OpenDeck in `~/.config/opendeck/settings/com.ulanzi.d200x.sdPlugin.json` and
+edited from the **Wide screen** action's property inspector
+(`com.ulanzi.d200x.widescreen`). The setting alone decides what the screen
+*shows*, wherever that action sits (the user keeps it on the dead slot 14).
+What a press *does* is OpenDeck's business: key 13 fires `keyDown`/`keyUp` and
+whatever action is placed there runs, so `stats` plus a shell command on key 13
+is the intended combination. Until 1.2.0 another action on key 13 forced image
+mode and showed its icon; `icon` is now the mode that does that.
 
-`clock` → firmware mode 1, `stats` → mode 0 fed real percentages, `off` → mode 2
-with a black icon. The device measures nothing itself: the CPU/RAM/GPU gauges
-draw whatever the last `SET_SMALL_WINDOW` carried, sampled from `/proc/stat`,
+`clock` → firmware mode 1, `stats` → mode 0 fed real percentages, `icon` →
+mode 2 with the cached icon for key 13 (black if none), `off` → mode 2 with a
+black icon. The device measures nothing itself: the CPU/RAM/GPU gauges draw
+whatever the last `SET_SMALL_WINDOW` carried, sampled from `/proc/stat`,
 `/proc/meminfo` and `gpu_busy_percent`/`nvidia-smi`. It does keep its own time,
 so the clock is seeded once and left alone.
+
+The firmware also has a **host watchdog**: a few minutes of silence and it
+drops back to its standalone screens (issue #1). `_heartbeat_loop` therefore
+sends something every `HEARTBEAT_INTERVAL` (2 s): the gauges in `stats` mode,
+`SET_BRIGHTNESS` at the current value in every other mode, because restating
+the small-window mode repaints and blinks. OpenDeck never sends the brightness
+at registration, so `opendeck_brightness()` reads it from
+`<config>/opendeck/settings.json`. OpenDeck starts the plugin with its
+directory as cwd and the kernel resolves that, so under `--link` the plugin
+runs from the checkout and cannot find the config dir from its own path: it
+tries the copy-install location, `$XDG_CONFIG_HOME/opendeck` and the Flatpak
+dir, accepting the one whose `plugins/` entry resolves to the running code.
+Default 50.
 
 ## Hardware protocol
 
@@ -80,7 +115,7 @@ a transfer carries 1016 data bytes, the rest are raw 1024-byte chunks.
 |---|---|---|
 | `SET_BUTTONS` | `0x0001` | the ZIP bundle: `manifest.json` + icons, keys `"{col}_{row}"` |
 | `SET_SMALL_WINDOW` | `0x0006` | `mode\|cpu\|mem\|HH:MM:SS\|gpu` |
-| `SET_BRIGHTNESS` | `0x000a` | 0–100 |
+| `SET_BRIGHTNESS` | `0x000a` | 0–100; doubles as the heartbeat |
 | `SET_LABEL_STYLE` | `0x000b` | forced `ShowTitle: false` — OpenDeck bakes titles into the image |
 | `IN_BUTTON` | `0x0101`/`0x0102` | input; dial byte: 0 release, 1 press, 2 left, 3 right |
 
@@ -94,7 +129,7 @@ OpenDeck on this machine is the **native** package (`opendeck-bin`,
 `/usr/bin/opendeck`), not the Flatpak. Do not assume otherwise.
 
 ```sh
-./install.sh                                  # or --link for development
+./install.sh                                  # --link only with Developer mode on, see gotcha 10
 pkill -f '^/usr/bin/opendeck'; sleep 3
 setsid nohup /usr/bin/opendeck --hide >/dev/null 2>&1 </dev/null &
 tail -f ~/.local/share/opendeck/logs/plugins/com.ulanzi.d200x.sdPlugin.log
@@ -163,17 +198,28 @@ clean system — no prior D200 tooling installed.
    cached bundle, and only report a disconnect after 30 s of absence.
 5. **Anything repainted while the firmware owns the wide screen flickers.** With
    live keys a bundle goes out every few seconds, so in clock/stats mode key 13
-   gets no manifest entry (`build_bundle(..., omit=)`) and the mode command is
-   sent only when the mode changes; the 2 s timer only feeds the gauges in stats
-   mode. **But the cell still has to be blanked once** (`_wide_blanked`): the
+   gets no manifest entry (`build_bundle(..., omit=)`) and the mode command
+   goes out only when the mode changes or a bundle has painted the cell —
+   except in stats mode, where the 2 s heartbeat carries it with fresh gauges
+   (the firmware redraws the numbers, not the screen); in every other mode the
+   heartbeat is the brightness. **But the cell still has to be
+   blanked once** (`_wide_painted`): the
    firmware draws over that cell without clearing it, so a cell nobody paints
    keeps showing whatever is behind — the boot logo after a power cut, or the
    icon of an action that used to be there. Once at connect, never on a push.
+   Image mode follows the same rule: the cell is named only when the icon on
+   it changes (`_wide_painted` remembers what went out), so live keys
+   elsewhere never make it blink.
    **And a bundle that names the cell drops the firmware out of clock/stats
    mode**, back to its default gauges frozen at whatever the last
    `SET_SMALL_WINDOW` carried — so the mode has to be restated behind any bundle
-   that paints it. Sending it only on a mode *change* is not enough: at connect
+   that paints it, image mode included (until 1.2.0 the restate skipped mode 2
+   and the frozen gauges sat on top of the icon). Sending it only on a mode
+   *change* is not enough: at connect
    the mode already matches, so nothing gets sent and the blanking bundle wins.
+   Untested lead: companion-surface-d200 always names the cell *with*
+   `SmallViewMode` set to the current mode, which may be exactly why a bundle
+   without it drops the mode — ours carries no such key.
 6. **A plugin's only settings UI is an action's property inspector.** OpenDeck
    has no plugin-level settings page; `HasSettingsInterface` merely sends the
    plugin a `showSettingsInterface` event that it must handle by drawing its own
@@ -182,6 +228,34 @@ clean system — no prior D200 tooling installed.
 7. Two cosmetic requests are impossible from a plugin (half-size side buttons on
    the dial row; key 13 drawn as one wide key): the layout is hardcoded in
    OpenDeck's `DeviceView.svelte`/`Key.svelte`.
+8. **The firmware drops a silent host** (issue #1). In clock/off mode the
+   device fell back to its own screens after a few minutes; an ordinary action
+   on key 13 — image mode, nothing left to push — "locked up" the same way.
+   Any command resets the watchdog, but `SET_SMALL_WINDOW` is not silent (it
+   repaints, see #5) and brightness is. Never remove the heartbeat.
+9. **OpenDeck tells a plugin the brightness only on change and on sleep/wake**,
+   never the configured value at `registerDevice` (the one thing it may send
+   then is a 0, when sleep-on-lock is active and the screen is locked), and
+   the `deviceBrightness` inbound event is accepted only from its own starter
+   pack. Hence the settings-file read, at every connect; OpenDeck saves that
+   file by renaming, so `settings.json.bak` is the fallback mid-save.
+10. **`--link` needs OpenDeck's Developer mode** (the checkbox in Settings,
+    i.e. `"developer": true` in `~/.config/opendeck/settings.json`; the user
+    turned it on 2026-08-24, so `--link` is the install here now).
+    `plugins/webserver.rs` canonicalizes every request and answers 403 for
+    anything outside the plugins dir, so a symlinked plugin gets a yellow
+    warning badge on its action (the icon) and a blank property inspector,
+    while the plugin process itself runs fine. Copy-install otherwise. Also,
+    OpenDeck launches the plugin from the *resolved* directory, see
+    `opendeck_brightness()`.
+11. **OpenDeck may never draw a device registered during its own start-up.**
+    Key images come from the webview (`Key.svelte` → `update_image`); the
+    device list and `rerenderImages` reach it as window events, and Tauri's
+    `listen()` registers asynchronously, so a device registered in OpenDeck's
+    first second can be missed for good — seen 2026-08-24: a 0-icon bundle,
+    then silence for minutes, keys black. `_nudge_images` re-asks after 5 s
+    and re-registers the device after 10 s; it stops at the first image.
+    Bounded, unlike gotcha 4.
 
 ## Subagents
 

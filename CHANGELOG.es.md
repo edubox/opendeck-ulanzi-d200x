@@ -2,6 +2,63 @@
 
 # Registro de cambios
 
+## 1.2.0 — 2026-08-24
+
+### Añadido
+
+- **Una acción en la pantalla ancha ya no tapa el reloj ni el monitor del
+  sistema.** El ajuste de la pantalla ancha decide ahora qué *muestra* esa
+  pantalla, y punto; una pulsación va siempre a la acción que OpenDeck tenga en
+  la tecla 13. Así que el monitor del sistema y un comando de shell pueden
+  compartir la tecla. Para ver el icono de la acción, elige el nuevo modo
+  **Icono de la acción**, que es lo que antes pasaba solo, y es
+  el único cambio de comportamiento: sea cual sea el otro modo seleccionado,
+  una acción que ya estuviera en la tecla ancha sigue funcionando, pero su icono
+  deja paso a lo que muestre ese modo (el reloj, por defecto) hasta que se elija
+  **Icono de la acción**.
+
+### Arreglado
+
+- **El dispositivo volvía a sus propias pantallas al cabo de unos minutos** en
+  los modos reloj, apagada e imagen
+  ([#1](https://github.com/edubox/opendeck-ulanzi-d200x/issues/1)). El
+  firmware da por desaparecido a un anfitrión que calla, y solo el monitor del
+  sistema, alimentado cada dos segundos, lo mantenía convencido; por eso mismo
+  una acción normal puesta en la tecla ancha parecía bloquear el dispositivo al
+  cabo de un rato. Reafirmar el modo de la pantalla ancha no es una opción (eso
+  repinta el reloj y parpadea; véase la 1.1.0), así que los demás modos
+  reafirman ahora el brillo cada dos segundos, el único comando que no puede
+  cambiar nada de lo que se ve. OpenDeck nunca le dice a un plugin el brillo al
+  arrancar, solo cuando cambia, así que el valor inicial se lee del
+  `settings.json` del propio OpenDeck (o, si falla, el valor por defecto de
+  OpenDeck, 50); un efecto secundario es que el dispositivo adopta ahora el
+  brillo de OpenDeck al conectarse, como siempre han hecho los decks de Elgato.
+- **Teclas en negro tras arrancar OpenDeck.** OpenDeck renderiza las imágenes
+  de las teclas en su ventana y le anuncia los dispositivos nuevos con eventos
+  de ventana; un dispositivo que se registra mientras esa ventana todavía está
+  cargando —una carrera al arrancar los plugins, así que depende del día— no se
+  dibuja nunca. Ahora el plugin vuelve a pedir sus imágenes cinco segundos
+  después de registrarse si no ha llegado ninguna, y vuelve a registrar el
+  dispositivo si tampoco así.
+- **Un monitor del sistema congelado dibujado sobre el icono de la pantalla
+  ancha.** Cualquier paquete que pinte la celda ancha devuelve al firmware a
+  sus medidores por defecto, congelados en los últimos valores enviados,
+  encima de lo que se acabe de pintar; la 1.1.3 reafirmaba el modo detrás de
+  un paquete así solo para el reloj y el monitor del sistema, de modo que en
+  modo imagen —el icono de una acción, o apagada— los medidores se quedaban.
+  Ahora el modo se reafirma detrás de todo paquete que pinte la celda.
+
+### Cambiado
+
+- El inspector de propiedades de **Wide screen** ya no avisa cuando la acción no
+  está en la tecla ancha: la acción hace lo mismo esté donde esté, y el hueco
+  muerto 14 es tan buen sitio como cualquier otro.
+- `install.sh --link` avisa ahora cuando el modo desarrollador de OpenDeck está
+  desactivado. Sin él, OpenDeck se niega a servir los archivos de un plugin
+  enlazado, lo que se ve como un aviso sobre la acción y un inspector de
+  propiedades vacío.
+- `install.sh` respeta `XDG_CONFIG_HOME` al buscar un OpenDeck nativo.
+
 ## 1.1.3 — 2026-08-05
 
 ### Arreglado

@@ -2,7 +2,7 @@
 	"Name": "Ulanzi D200X",
 	"Description": "Device support for the Ulanzi D200X (14 LCD keys, 2 side buttons, 3 rotary encoders).",
 	"Author": "Ulanzi Deck Linux",
-	"Version": "1.1.3",
+	"Version": "1.2.0",
 	"Icon": "assets/icon",
 	"Category": "Ulanzi D200X",
 	"CategoryIcon": "assets/icon",
@@ -11,7 +11,7 @@
 		{
 			"UUID": "com.ulanzi.d200x.widescreen",
 			"Name": "Wide screen",
-			"Tooltip": "Choose what the double-width screen shows: clock, system monitor or nothing",
+			"Tooltip": "Choose what the double-width screen shows: clock, system monitor, the action's icon, or nothing. A press always goes to that action.",
 			"Icon": "assets/widescreen",
 			"States": [{ "Image": "assets/widescreen", "ShowTitle": false }],
 			"Controllers": ["Keypad"],

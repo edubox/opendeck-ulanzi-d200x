@@ -2,6 +2,59 @@
 
 # Changelog
 
+## 1.2.0 — 2026-08-24
+
+### Added
+
+- **An action on the wide screen no longer hides the clock or the system
+  monitor.** The wide screen setting now decides what that screen *shows*, full
+  stop; a press always goes to whichever action OpenDeck has on key 13. So the
+  system monitor and a shell command can share the key. To see the action's own
+  icon instead, pick the new **Action icon** mode — which is what used to
+  happen on its own, and is the one behaviour change: whichever other mode is
+  selected, an action already sitting on the wide key keeps working but its
+  icon gives way to that display (the clock, by default) until **Action icon**
+  is chosen.
+
+### Fixed
+
+- **The device dropped back to its own screens after a few minutes** in clock,
+  off and image mode
+  ([#1](https://github.com/edubox/opendeck-ulanzi-d200x/issues/1)). The
+  firmware treats a silent host as a departed one, and only the system monitor,
+  fed every two seconds, kept it convinced — which is also why an ordinary
+  action placed on the wide key seemed to lock the device up after a while.
+  Restating the wide screen mode is not an option (that repaints the clock and
+  blinks; see 1.1.0), so every other mode now restates the brightness every two
+  seconds instead, the one command that cannot change what is on screen.
+  OpenDeck never tells a plugin the brightness at start-up, only when it
+  changes, so the starting value is read from OpenDeck's own `settings.json`
+  (falling back to OpenDeck's default, 50); one side effect is that the device
+  now adopts OpenDeck's brightness when it connects, as Elgato decks always
+  have.
+- **Blank keys after OpenDeck started.** OpenDeck renders key images in its
+  window and tells it about new devices with window events; a device that
+  registers while that window is still loading — a plugin start-up race, so
+  it depends on the day — is never drawn. The plugin now asks for its images
+  again five seconds after registering if none have arrived, and re-registers
+  the device if that does not help either.
+- **A frozen system monitor drawn over the wide screen's icon.** Any bundle
+  that paints the wide cell drops the firmware back to its default gauges,
+  frozen at the last values sent, on top of whatever was painted; 1.1.3
+  restated the mode behind such a bundle for the clock and the system monitor
+  only, so in image mode — an action's icon, or off — the gauges stayed. The
+  mode is now restated behind every bundle that paints the cell.
+
+### Changed
+
+- The **Wide screen** property inspector no longer warns when the action is not
+  on the wide key: the action does the same wherever it sits, and the dead slot
+  14 is as good a home as any.
+- `install.sh --link` now warns when OpenDeck's developer mode is off. Without
+  it OpenDeck refuses to serve a symlinked plugin's files, which shows as a
+  warning badge on the action and an empty property inspector.
+- `install.sh` honours `XDG_CONFIG_HOME` when looking for a native OpenDeck.
+
 ## 1.1.3 — 2026-08-05
 
 ### Fixed

@@ -50,10 +50,6 @@
 				color: var(--muted);
 				line-height: 1.45;
 			}
-			#warning {
-				display: none;
-				color: #d08b23;
-			}
 		</style>
 		<script>
 			const STRINGS = {
@@ -61,48 +57,37 @@
 					label: "Wide screen",
 					clock: "Clock (built into the device)",
 					stats: "System monitor (CPU / RAM / GPU)",
+					icon: "Action icon",
 					off: "Off (black)",
 					hint:
-						"Applies to the double-width screen at the bottom right, whether or not this " +
-						"action is on it. Drop any other action there instead and its icon is shown.",
-					warning:
-						"This action only does something on the Ulanzi D200X's bottom-right double key. " +
-						"The setting itself still applies.",
+						"Applies to the double-width screen at the bottom right, wherever this action " +
+						"is placed. Any action dropped on that screen still runs when it is pressed; " +
+						"this only decides what the screen shows.",
 				},
 				es: {
 					label: "Pantalla ancha",
 					clock: "Reloj (integrado en el dispositivo)",
 					stats: "Monitor del sistema (CPU / RAM / GPU)",
+					icon: "Icono de la acción",
 					off: "Apagada (en negro)",
 					hint:
-						"Se aplica a la pantalla doble de abajo a la derecha, esté o no esta acción encima. " +
-						"Si pones cualquier otra acción ahí, se muestra su icono.",
-					warning:
-						"Esta acción solo hace algo en la tecla doble de abajo a la derecha de la Ulanzi D200X. " +
-						"El ajuste sí se aplica igualmente.",
+						"Se aplica a la pantalla doble de abajo a la derecha, esté donde esté esta acción. " +
+						"Cualquier acción que pongas en esa pantalla sigue ejecutándose al pulsarla; " +
+						"aquí solo se decide qué se ve.",
 				},
 			};
 
-			const WIDE_ROW = 2;
-			const WIDE_COLUMN = 3;
-
-			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
+			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo) {
 				const info = JSON.parse(inInfo);
-				const actionInfo = JSON.parse(inActionInfo);
 				const language = (info.application && info.application.language ? info.application.language : "en").slice(0, 2);
 				const strings = STRINGS[language] || STRINGS.en;
 
 				document.documentElement.lang = STRINGS[language] ? language : "en";
 				document.getElementById("label").textContent = strings.label;
 				document.getElementById("hint").textContent = strings.hint;
-				document.getElementById("warning").textContent = strings.warning;
-				for (const key of ["clock", "stats", "off"]) {
-					document.querySelector(`option[value="${key}"]`).textContent = strings[key];
-				}
-
-				const coordinates = actionInfo.payload.coordinates || {};
-				if (coordinates.row !== WIDE_ROW || coordinates.column !== WIDE_COLUMN) {
-					document.getElementById("warning").style.display = "block";
+				// The <option> list is the one place the modes are listed; STRINGS only translates it.
+				for (const option of document.querySelectorAll("#mode option")) {
+					option.textContent = strings[option.value] || option.textContent;
 				}
 
 				const mode = document.getElementById("mode");
@@ -141,10 +126,10 @@
 			<select id="mode">
 				<option value="clock">Clock (built into the device)</option>
 				<option value="stats">System monitor (CPU / RAM / GPU)</option>
+				<option value="icon">Action icon</option>
 				<option value="off">Off (black)</option>
 			</select>
 		</div>
 		<p id="hint"></p>
-		<p id="warning"></p>
 	</body>
 </html>
