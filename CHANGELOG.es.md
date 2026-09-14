@@ -2,6 +2,18 @@
 
 # Registro de cambios
 
+## Sin publicar
+
+### Cambiado
+
+- **Sin repintado de verificación tras cambiar de diseño.** El repintado
+  completo que seguía, tres segundos después, a cada paquete que pintaba casi
+  toda la pantalla ya no existe: mantenía el dispositivo decodificando cerca
+  de un segundo justo cuando suele llegar la siguiente pulsación, y solo un
+  reinicio del firmware (una readquisición silenciosa del HID, que sigue
+  provocándolo) ha perdido celdas. Volver al diseño anterior ya no espera
+  detrás de él.
+
 ## 1.3.0 — 2026-08-28
 
 ### Añadido

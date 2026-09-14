@@ -2,6 +2,17 @@
 
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **No verify repaint after a layout switch.** The full repaint that followed
+  every bundle painting most of the screen, three seconds later, is gone; it
+  kept the device decoding for about a second right when the next press tends
+  to come, and only a firmware reset (a silent HID reacquire, which still
+  triggers the repaint) has been seen to lose cells. A switch back to the
+  previous layout no longer waits behind it.
+
 ## 1.3.0 — 2026-08-28
 
 ### Added

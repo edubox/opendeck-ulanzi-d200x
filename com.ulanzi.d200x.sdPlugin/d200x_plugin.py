@@ -182,14 +182,16 @@ FLUSH_DEBOUNCE = 0.15    # coalesce a burst of setImage events into one bundle (
 MIN_BUNDLE_INTERVAL = 0.4
 MAX_BUNDLE_INTERVAL = 1.5
 BUNDLE_KIB_PER_SECOND = 100
-# A bundle that repaints most of the screen (a layout switch) is the kind the
-# firmware sometimes fumbles, and now that bundles name only changed cells a
-# lost cell would stay wrong for good. So shortly after such a bundle -- and
-# after the silent handle reacquire that follows a firmware reset -- every
-# square cell is repainted once. The wide cell is left out: repainting it
-# blinks whatever the firmware draws there (see build_bundle).
+# The firmware loses cells of a bundle it was decoding when it resets its
+# USB interface (HidWorker sees that as a silent handle reacquire), and now
+# that bundles name only changed cells a lost cell would stay wrong for good.
+# So shortly after a reacquire every square cell is repainted once. The wide
+# cell is left out: repainting it blinks whatever the firmware draws there
+# (see build_bundle). No such repaint follows an ordinary layout switch any
+# more: it cost a second of decode three seconds after every switch, right
+# when the next press tends to come, and only a reset has been seen to lose
+# cells (4 reacquires against 168 verify bundles in one log).
 VERIFY_REPAINT_DELAY = 3.0
-VERIFY_REPAINT_CELLS = 6
 # Icons go into the bundle as 256-colour palette PNGs (dithered): a third of
 # the bytes of an RGB PNG for a photo, which is what a cover art key is, and
 # the device decodes and receives them that much faster. Set to False for RGB.
@@ -853,7 +855,7 @@ class D200XPlugin:
             self._loop,
             lambda: self._loop.create_task(self._on_device_connected()),
             lambda: self._loop.create_task(self._on_device_disconnected()),
-            self._arm_verify_repaint,
+            self._arm_verify_repaint,  # after a reacquire: the reset may have lost cells of the bundle in flight
             self._on_hid_input,
         )
 
@@ -1257,8 +1259,6 @@ class D200XPlugin:
         for index in SCREEN_KEYS:
             if index not in omit:
                 self._painted[index] = icons[index]
-        if not verify and len(painted) >= VERIFY_REPAINT_CELLS:
-            self._arm_verify_repaint()
         if WIDE_KEY not in omit:
             # Painting the cell drops the firmware back to its default
             # small-window screen -- the gauges, frozen at whatever the last
