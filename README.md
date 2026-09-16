@@ -194,9 +194,11 @@ packets. So the plugin:
 
 1. Decodes each `setImage`, scales it to 196×196 (for the wide screen: composed
    on a 458×196 canvas and squeezed to 196×196, which the firmware stretches
-   back) and caches it.
-2. Coalesces bursts of updates (`FLUSH_DEBOUNCE`) and rate-limits bundles
-   (`MIN_BUNDLE_INTERVAL`) so the firmware is not flooded.
+   back) and caches it: as a JPEG when it is photo-like (cover art), as a
+   256-colour PNG otherwise.
+2. Sends one bundle per burst of updates (`FLUSH_QUIET`, `FLUSH_MAX`) and
+   leaves at least `BUNDLE_MIN_GAP` after the previous one has gone out: a
+   bundle hard on the heels of another loses cells.
 3. Writes the ZIP so that no `0x00`/`0x7c` byte is the first byte of a packet —
    a firmware parsing bug the original daemon hits too. Each entry is deflated
    once and, where it would land such a byte on a packet start, slid along with
@@ -262,6 +264,11 @@ device — make sure `ulanzi_manager`'s daemon is not running.
 given up on the host. Since 1.2.0 the plugin keeps it fed in every mode; if it
 still happens, check the log for `heartbeat every 2s` after `Registered device`
 and make sure nothing else is talking to the device.
+
+**The screen flashes brighter when a dial turns.** The firmware turns the
+backlight up to full whenever a dial moves. The plugin restates the brightness
+right away, so it is only a flash; at an OpenDeck brightness of 100 there is
+nothing to see. No command to switch it off is known.
 
 **Only one process may drive the device.** If you have also installed another
 D200-family device plugin (for example `com.glmagalhaes.ulanzi.d200.sdPlugin`),

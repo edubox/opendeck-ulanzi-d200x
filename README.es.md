@@ -204,9 +204,11 @@ paquetes de 1024 bytes. Por eso el plugin:
 
 1. Decodifica cada `setImage`, lo escala a 196×196 (para la pantalla ancha:
    compuesto en un lienzo de 458×196 y comprimido a 196×196, que el firmware
-   vuelve a estirar) y lo cachea.
-2. Agrupa las ráfagas de actualizaciones (`FLUSH_DEBOUNCE`) y limita la
-   frecuencia de envíos (`MIN_BUNDLE_INTERVAL`) para no saturar el firmware.
+   vuelve a estirar) y lo cachea: como JPEG si es de tipo fotográfico
+   (carátulas), como PNG de 256 colores en otro caso.
+2. Envía un solo paquete por ráfaga de actualizaciones (`FLUSH_QUIET`,
+   `FLUSH_MAX`) y deja al menos `BUNDLE_MIN_GAP` desde que salió el anterior:
+   un paquete pegado a otro pierde celdas.
 3. Escribe el ZIP de modo que ningún byte `0x00` ni `0x7c` sea el primero de un
    paquete: es un fallo de parseo del firmware con el que también topa el
    daemon original. Cada entrada se comprime una sola vez y, donde dejaría uno
@@ -276,6 +278,11 @@ firmware ha dado al anfitrión por desaparecido. Desde la 1.2.0 el plugin lo
 mantiene alimentado en todos los modos; si aun así ocurre, busca en el log
 `heartbeat every 2s` detrás de `Registered device` y asegúrate de que no hay
 nada más hablando con el dispositivo.
+
+**La pantalla destella más brillante al girar un dial.** El firmware sube la
+retroiluminación al máximo cada vez que se mueve un dial. El plugin restablece
+el brillo en el acto, así que solo es un destello; con el brillo de OpenDeck a
+100 no se nota nada. No se conoce ningún comando para desactivarlo.
 
 **Solo un proceso puede controlar el dispositivo.** Si además tienes instalado
 otro plugin de dispositivo de la familia D200 (por ejemplo

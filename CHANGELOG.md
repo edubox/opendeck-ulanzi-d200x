@@ -6,6 +6,19 @@
 
 ### Changed
 
+- **Faster scrolling and layout switches.** Cover art and other photo-like keys
+  go to the device as JPEG instead of 256-colour PNG: a third to a half of the
+  bytes, and they look better. Keys of text and symbols stay PNG. Updates go out
+  as one bundle per burst, at most 0.4 s after its first image, instead of
+  after 0.15 s of quiet that a turning dial never leaves; the next bundle waits
+  for the previous one to go out plus half a second, instead of up to 1.5 s
+  scaled by its size. A layout switch still goes out as a single bundle: bundles
+  sent close behind each other lose keys, which then stay black.
+- **The flash when a dial turns is shorter.** The firmware turns the backlight
+  up to full whenever a dial moves, until it is told the brightness again; the
+  plugin now does that at once instead of at the next heartbeat. At an OpenDeck
+  brightness of 100 there is nothing left to see.
+
 - **No verify repaint after a layout switch.** The full repaint that followed
   every bundle painting most of the screen, three seconds later, is gone; it
   kept the device decoding for about a second right when the next press tends

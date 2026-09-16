@@ -6,6 +6,20 @@
 
 ### Cambiado
 
+- **Desplazamiento y cambios de diseño más rápidos.** Las carátulas y demás
+  teclas de tipo fotográfico van al dispositivo como JPEG en lugar de PNG de 256
+  colores: entre un tercio y la mitad de los bytes, y se ven mejor. Las teclas de
+  texto y símbolos siguen en PNG. Las actualizaciones salen en un paquete por
+  ráfaga, como mucho 0,4 s después de su primera imagen, en lugar de tras 0,15 s
+  de calma que un dial girando nunca deja; el siguiente paquete espera a que
+  salga el anterior más medio segundo, en lugar de hasta 1,5 s según su tamaño.
+  Un cambio de diseño sigue saliendo en un único paquete: los paquetes enviados
+  muy seguidos pierden teclas, que se quedan en negro.
+- **El destello al girar un dial es más corto.** El firmware sube la
+  retroiluminación al máximo cada vez que se mueve un dial, hasta que se le
+  vuelve a indicar el brillo; el plugin ahora lo hace en el acto en lugar de en
+  el siguiente latido. Con el brillo de OpenDeck a 100 ya no se nota nada.
+
 - **Sin repintado de verificación tras cambiar de diseño.** El repintado
   completo que seguía, tres segundos después, a cada paquete que pintaba casi
   toda la pantalla ya no existe: mantenía el dispositivo decodificando cerca

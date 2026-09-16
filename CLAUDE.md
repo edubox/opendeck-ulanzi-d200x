@@ -17,7 +17,7 @@ this one; clone upstream into the scratchpad instead). Its
 `ulanzi_manager/device.py` is the reference implementation of the wire protocol.
 Both drive the same USB device, so **only one may run at a time**.
 
-Two other public reverse-engineering efforts know more than it does and are
+Three other public efforts know more than it does and are
 worth cloning when a protocol question comes up:
 
 - [jcalado/companion-surface-d200](https://github.com/jcalado/companion-surface-d200)
@@ -30,8 +30,12 @@ worth cloning when a protocol question comes up:
   firmware watchdog, and a `sentinel.txt` trick for a parser that may drop the
   last archive entry.
 
-Nothing they describe beyond what this plugin already sends has been tried on
-the D200X here.
+- [bitfocus/companion-surface-ulanzi-stream-controller](https://github.com/bitfocus/companion-surface-ulanzi-stream-controller)
+  (`src/protocol.ts`, `src/instance.ts`): Companion's driver, D200X included;
+  full bundle first, then `0x000d` for every change, 75 ms batching, no pacing.
+
+Beyond what this plugin already sends, only `PARTIALLY_UPDATE_BUTTONS` has been
+tried on the D200X here (gotcha 13).
 
 Remote: `git@github.com:edubox/opendeck-ulanzi-d200x.git`, branch `main`.
 
@@ -131,15 +135,31 @@ seen 2026-09-01. Hence the **verify repaint**: a bundle painting
 re-arming itself; the wide cell is left out so it never blinks).
 
 Icons are dithered 256-colour palette PNGs (`ICON_PALETTE`; RGB doubles the
-bytes for cover art). Timing: `FLUSH_DEBOUNCE` 0.15 s after the last image of a
-burst (OpenDeck's frontend delivers one every ~40 ms), and the wait before the
-next bundle is `MIN_BUNDLE_INTERVAL`..`MAX_BUNDLE_INTERVAL` scaled by the
-previous bundle's size (`BUNDLE_KIB_PER_SECOND`, 100 — the device decodes a
-page of covers for about a second and resets its USB interface if pushed
-meanwhile; at the 400 first shipped no palette bundle ever waited more than
-the minimum, and layout switches lost cells). The wait counts from when the
-worker finished *writing* the bundle (`HidWorker.bundle_written`), not from
-when it was queued.
+bytes for cover art), except photographic ones: an image with at least
+`JPEG_MIN_COLOURS` (8000) distinct colours goes in as a JPEG (`JPEG_ICONS`,
+quality 80, never the wide cell), a third to a half of the bytes. Measured
+2026-09-16: keys of text, symbols and bars stay under ~4000 colours at
+196×196, cover art is above ~11000; a page of covers went from ~320 to
+~180 KiB.
+
+Timing, tuned 2026-09-16 on a scrolling row of covers and on layout switches:
+
+- **One bundle per burst.** The flush comes `FLUSH_QUIET` (0.1 s) after the
+  last image, but no later than `FLUSH_MAX` (0.4 s) after the first. OpenDeck
+  delivers a layout switch over up to ~0.3 s and one tick of a scrolling row
+  as ~10 images over ~0.1 s. The old 0.15 s debounce restarted on every image
+  and held a spinning dial back until it stopped; a fixed 0.12 s window from
+  the first image split layout switches into several bundles, which lost cells.
+- **`BUNDLE_MIN_GAP` (0.5 s)** after the previous bundle finished going over
+  the wire (`HidWorker.bundle_written`); the bundle is built after the wait, so
+  it carries the newest images. A write blocks while the device is not taking
+  data, often 0.5–1 s ("Bundle write blocked" in the log), and that is what
+  paces big bundles. Bundles 0.04–0.23 s apart lost cells: keys stayed black
+  until their picture changed, since `_painted` believed them painted. There is
+  no fixed decode time to wait out instead: after a 2.2 s gap writes still
+  blocked, and everything reacted slowly. The size-scaled wait before this
+  (0.4–1.5 s at 100 KiB/s) made a scrolling row lag and stutter.
+
 Each "Pushed icon bundle" line reports how long OpenDeck took to deliver the
 images behind it: that, not the plugin, is where a layout switch spends its
 time (one canvas render + IPC per key, ~40 ms each, twice if the plugin re-sends
@@ -330,6 +350,21 @@ clean system — no prior D200 tooling installed.
     then silence for minutes, keys black. `_nudge_images` re-asks after 5 s
     and re-registers the device after 10 s; it stops at the first image.
     Bounded, unlike gotcha 4.
+12. **The firmware keeps no icon files between bundles.** A manifest that names
+    an icon sent in an earlier bundle, without carrying it again, paints the
+    cell black — tried 2026-09-16, to shrink a scrolling row's bundle to its
+    one or two new covers. Every named icon travels in its bundle.
+13. **`PARTIALLY_UPDATE_BUTTONS` (`0x000d`) is no faster.** The same ZIP is
+    accepted without resets, but only cells whose icon *file name* is new to
+    the firmware are repainted (a cover moved one cell over keeps its name and
+    stays put), and a bundle that repainted one cell took as long as ever. The
+    time goes into receiving and unpacking the bundle, not into painting. No
+    reply report follows a bundle either (watched for 3 s), so blocked writes
+    are the only sign of a busy device.
+14. **Turning a dial turns the backlight up to full** until the next brightness
+    command. `_on_hid_input` answers every dial event with the brightness,
+    which cuts it to a flash; at OpenDeck brightness 100 nothing shows. No
+    command to switch it off is known.
 
 ## Subagents
 

@@ -172,16 +172,24 @@ DIAL_BASE = 17                      # hardware index of encoder 0
 # Timing
 # --------------------------------------------------------------------------- #
 
-FLUSH_DEBOUNCE = 0.15    # coalesce a burst of setImage events into one bundle (OpenDeck delivers one every ~40 ms)
-# Never push a bundle while the device may still be decoding the previous one:
-# the wait scales with that bundle's size, from MIN_BUNDLE_INTERVAL for a
-# single icon up to MAX_BUNDLE_INTERVAL for a page of covers. The firmware
-# takes about a second over a ~100 KiB bundle, so the rate is 100 KiB/s; at
-# the 400 first shipped, no palette bundle (~150 KiB at worst) ever waited
-# more than the minimum, and a layout switch could interrupt its own decode.
-MIN_BUNDLE_INTERVAL = 0.4
-MAX_BUNDLE_INTERVAL = 1.5
-BUNDLE_KIB_PER_SECOND = 100
+# One bundle per burst of setImage events: the flush comes once no image has
+# arrived for FLUSH_QUIET, or FLUSH_MAX after the first one, whichever is sooner.
+# OpenDeck delivers a layout switch over up to ~0.3 s and one tick of a
+# scrolling row as ~10 images over ~0.1 s. A debounce that restarts on every
+# image held a dial spun fast back until it stopped; a window that closes too
+# early splits a layout switch into bundles close behind each other, which
+# loses cells (see BUNDLE_MIN_GAP).
+FLUSH_QUIET = 0.1
+FLUSH_MAX = 0.4
+# Never push a bundle hard on the heels of the previous one: bundles 0.04-0.23 s
+# apart lost cells, keys that then stayed black until their picture changed.
+# A bundle waits until the previous one has gone over the wire -- the write
+# blocks while the device is not taking data, often 0.5-1 s, which is what
+# paces a scrolling row of covers -- and then BUNDLE_MIN_GAP more. There is no
+# fixed decode time to wait out instead: after a 2.2 s gap writes still
+# blocked, and everything reacted slowly; the size-scaled wait used before
+# (0.4-1.5 s at 100 KiB/s) made a scrolling row lag and stutter.
+BUNDLE_MIN_GAP = 0.5
 # The firmware loses cells of a bundle it was decoding when it resets its
 # USB interface (HidWorker sees that as a silent handle reacquire), and now
 # that bundles name only changed cells a lost cell would stay wrong for good.
@@ -193,9 +201,18 @@ BUNDLE_KIB_PER_SECOND = 100
 # cells (4 reacquires against 168 verify bundles in one log).
 VERIFY_REPAINT_DELAY = 3.0
 # Icons go into the bundle as 256-colour palette PNGs (dithered): a third of
-# the bytes of an RGB PNG for a photo, which is what a cover art key is, and
-# the device decodes and receives them that much faster. Set to False for RGB.
+# the bytes of an RGB PNG for anything photo-like, and the device receives and
+# decodes them that much faster. Set to False for RGB.
 ICON_PALETTE = True
+# A photographic key -- cover art -- goes in as a JPEG instead: a third to a
+# half of the bytes of its palette PNG (a page of covers ~180 KiB instead of ~320), and it
+# looks better. Keys of text, symbols and bars have far fewer distinct colours
+# (under 4000 at 196x196 across two plugins' keys, covers over 11000) and would
+# smear, so only an image with JPEG_MIN_COLOURS or more qualifies. The wide
+# cell always stays PNG. Set to False for PNG everywhere.
+JPEG_ICONS = True
+JPEG_MIN_COLOURS = 8000
+JPEG_QUALITY = 80
 HEARTBEAT_INTERVAL = 2.0  # keep the firmware's host watchdog fed; also the gauge refresh rate
 GPU_INTERVAL = 5.0       # GPU utilisation is the expensive one to sample
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
@@ -292,6 +309,10 @@ def render_icon(raw: bytes, wide: bool, fit: str = WIDE_FIT_DEFAULT) -> bytes:
         target = (WIDE_ICON_WIDTH, ICON_SIZE) if wide and WIDE_NATIVE_ICON else (ICON_SIZE, ICON_SIZE)
         if img.size != target:
             img = img.resize(target, Image.Resampling.LANCZOS)
+        if JPEG_ICONS and not wide and len(img.getcolors(maxcolors=img.width * img.height)) >= JPEG_MIN_COLOURS:
+            out = io.BytesIO()
+            img.save(out, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+            return out.getvalue()
         if ICON_PALETTE:
             img = img.quantize(256, dither=Image.Dither.FLOYDSTEINBERG)
         out = io.BytesIO()
@@ -405,6 +426,10 @@ def _zip_pad(index: int, length: int) -> Tuple[bytes, tuple]:
     return _zip_entry(f"pad/{index}", random.Random(length).randbytes(length))
 
 
+def is_jpeg(icon: bytes) -> bool:
+    return icon[:2] == b"\xff\xd8"
+
+
 def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> bytes:
     """Pack icons + manifest into the ZIP bundle the firmware expects.
 
@@ -430,9 +455,11 @@ def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> b
         entry = {"State": 0, "ViewParam": [{"Text": ""}]}
         png = icons.get(index)
         if png:
-            # Content-addressed so identical icons are stored once and a
-            # changed icon always gets a name the firmware hasn't cached.
-            name = f"icons/{hashlib.sha1(png).hexdigest()[:12]}.png"
+            # Content-addressed so identical icons are stored once. Every icon
+            # a manifest names has to travel in the same bundle: the firmware
+            # keeps no files between bundles, and naming one sent earlier
+            # paints the cell black.
+            name = f"icons/{hashlib.sha1(png).hexdigest()[:12]}.{'jpg' if is_jpeg(png) else 'png'}"
             if name not in written:
                 files.append((name, png))
                 written[name] = True
@@ -756,8 +783,12 @@ class HidWorker(threading.Thread):
                     return
             try:
                 if kind == "bundle":
+                    started = time.monotonic()
                     send_bundle(self._dev, args[0])
                     self.bundle_written = time.monotonic()
+                    if self.bundle_written - started > 0.1:
+                        logger.info("Bundle write blocked %.2fs (%.1f KiB)",
+                                    self.bundle_written - started, len(args[0]) / 1024)
                 elif kind == "command":
                     send_command(self._dev, args[0], args[1])
             except Exception as exc:
@@ -814,11 +845,11 @@ class D200XPlugin:
         self._blank = b""
         self._sent_signature: Optional[str] = None
         self._flush_handle: Optional[asyncio.TimerHandle] = None
+        self._burst_started = 0.0  # loop time of the first flush request since the last flush
         self._flush_task: Optional[asyncio.Task] = None
         self._nudge_task: Optional[asyncio.Task] = None
         self._images_seen = False          # has OpenDeck sent any setImage since registering?
         self._last_bundle = 0.0
-        self._last_bundle_kib = 0.0
         self._registered = False
         self._window_mode = WINDOW_MODE_CLOCK
         self._global_wide = WIDE_DEFAULT       # from the plugin's global settings
@@ -1163,6 +1194,13 @@ class D200XPlugin:
                     "device": DEVICE_ID, "position": position, "ticks": -1 if dial == 2 else 1}}
             else:
                 return
+            # The firmware turns the backlight up to full whenever a dial moves
+            # and leaves it there until the next brightness command -- the
+            # heartbeat, up to HEARTBEAT_INTERVAL later. Answering every dial
+            # event with the brightness shortens that to a flash; only an
+            # OpenDeck brightness of 100 leaves nothing to see.
+            if self._hid is not None:
+                self._push_brightness()
         elif index in SCREEN_KEYS or index in TOUCHPOINT_KEYS:
             payload = {"event": "keyDown" if pressed else "keyUp",
                        "payload": {"device": DEVICE_ID, "position": index}}
@@ -1175,9 +1213,13 @@ class D200XPlugin:
     # -- icon bundle flushing ----------------------------------------------- #
 
     def _schedule_flush(self) -> None:
-        if self._flush_handle is not None:
+        now = self._loop.time()
+        if self._flush_handle is None:
+            self._burst_started = now
+        else:
             self._flush_handle.cancel()
-        self._flush_handle = self._loop.call_later(FLUSH_DEBOUNCE, self._start_flush)
+        self._flush_handle = self._loop.call_at(min(now + FLUSH_QUIET, self._burst_started + FLUSH_MAX),
+                                                self._start_flush)
 
     def _start_flush(self) -> None:
         self._flush_handle = None
@@ -1202,14 +1244,16 @@ class D200XPlugin:
         self._schedule_flush()
 
     async def _flush(self) -> None:
-        interval = min(MAX_BUNDLE_INTERVAL, max(MIN_BUNDLE_INTERVAL, self._last_bundle_kib / BUNDLE_KIB_PER_SECOND))
-        # The decode window opens when the bundle has finished going over the
-        # wire, not when it was queued: the write itself takes a noticeable
-        # slice of a big bundle's window.
-        sent = max(self._last_bundle, self._hid.bundle_written if self._hid else 0.0)
-        wait = interval - (time.monotonic() - sent)
-        if wait > 0:
-            await asyncio.sleep(wait)
+        # The gap counts from when the previous bundle finished going over the
+        # wire. A write that failed is only retried after a reacquire, so the
+        # wait for it gives up after a few seconds rather than hold every flush.
+        give_up = time.monotonic() + 5.0
+        while self._hid and self._hid.bundle_written < self._last_bundle and time.monotonic() < give_up:
+            await asyncio.sleep(0.01)
+        if self._hid and self._hid.bundle_written:
+            wait = BUNDLE_MIN_GAP - (time.monotonic() - self._hid.bundle_written)
+            if wait > 0:
+                await asyncio.sleep(wait)
 
         # Read after the sleep, so a verify armed while this flush waited is
         # consumed by it rather than arming a second pass.
@@ -1244,7 +1288,6 @@ class D200XPlugin:
         bundle = await asyncio.to_thread(build_bundle, icons, omit)
         self._sent_signature = signature
         self._last_bundle = time.monotonic()
-        self._last_bundle_kib = len(bundle) / 1024
         self._hid.submit("bundle", bundle)
         burst, self._burst = self._burst, []
         timing = ""
@@ -1252,8 +1295,10 @@ class D200XPlugin:
             # how long OpenDeck took to deliver the images behind this bundle, and how long ago the last one came
             timing = f"; {len(burst)} images over {burst[-1] - burst[0]:.2f}s, last {self._last_bundle - burst[-1]:.2f}s ago"
         painted = [i for i in SCREEN_KEYS if i not in omit]
-        logger.info("Pushed icon bundle (%d of %d cells%s, %.1f KiB%s%s%s)", len(painted), len(SCREEN_KEYS),
+        jpegs = sum(1 for i in painted if is_jpeg(icons[i]))
+        logger.info("Pushed icon bundle (%d of %d cells%s, %.1f KiB%s%s%s%s)", len(painted), len(SCREEN_KEYS),
                     f" {painted}" if len(painted) <= 4 else "", len(bundle) / 1024,
+                    f", {jpegs} as JPEG" if jpegs else "",
                     "" if WIDE_KEY in omit else ", wide cell repainted",
                     ", verify repaint" if verify else "", timing)
         for index in SCREEN_KEYS:
